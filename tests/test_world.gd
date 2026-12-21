@@ -37,6 +37,22 @@ func run(runner: Node) -> bool:
 	runner.assert_eq(town.get_buildings_by_type(BuildingZone.BuildingType.HOSPITAL).size(), 1, "town has 1 hospital")
 	runner.assert_true(town.get_buildings_by_type(BuildingZone.BuildingType.ARMORY).size() >= 2, "town has >=2 armories")
 	runner.assert_true(town.get_buildings_by_type(BuildingZone.BuildingType.HOUSE).size() >= 10, "town has >=10 houses")
+	_verify_all_buildings(runner, town, "seed_20261221")
+
+	# Verify building geometry and pathability across seeds covering both hospital columns
+	var saw_col1_hospital := false
+	var saw_col2_hospital := false
+	var multi_town := TownMap.new()
+	for test_seed: int in [1, 2, 3, 4, 5, 20261221]:
+		multi_town.generate_town(test_seed)
+		_verify_all_buildings(runner, multi_town, "seed_%d" % test_seed)
+		var hosp: BuildingZone = multi_town.get_buildings_by_type(BuildingZone.BuildingType.HOSPITAL)[0]
+		if hosp.tile_rect.position.x < 44:
+			saw_col1_hospital = true
+		else:
+			saw_col2_hospital = true
+	runner.assert_true(saw_col1_hospital and saw_col2_hospital, "tested seeds cover both hospital_col == 1 and hospital_col == 2")
+	multi_town.free()
 
 	var shelter := town.get_nearest_shelter(Vector2(200, 200))
 	runner.assert_true(shelter != null, "nearest shelter exists")
@@ -113,3 +129,22 @@ func run(runner: Node) -> bool:
 	z_node.free()
 	town.free()
 	return true
+
+
+func _verify_all_buildings(runner: Node, town_map: TownMap, label_prefix: String) -> void:
+	var interior_rng := RandomNumberGenerator.new()
+	interior_rng.seed = 777
+	for b in town_map.buildings:
+		var tag := "%s[%s]" % [label_prefix, b.building_name]
+		runner.assert_true(b.tile_rect.size.x >= 4 and b.tile_rect.size.y >= 4, "%s tile_rect >= 4x4" % tag)
+		runner.assert_true(
+			b.tile_rect.position.x >= 1 and b.tile_rect.position.y >= 1 and b.tile_rect.end.x <= TownMap.MAP_WIDTH_TILES - 1 and b.tile_rect.end.y <= TownMap.MAP_HEIGHT_TILES - 1,
+			"%s tile_rect inside map bounds" % tag
+		)
+		runner.assert_true(b.world_rect.size.x > 0.0 and b.world_rect.size.y > 0.0, "%s world_rect positive size" % tag)
+		var b_outside := b.door_world_pos + Vector2(0, 16)
+		var b_inside := b.random_interior_world_pos(interior_rng)
+		runner.assert_true(b.world_rect.has_point(b_inside), "%s interior pos inside world_rect" % tag)
+		runner.assert_true(town_map.nav_grid.find_world_path(b_outside, b_inside, false).size() >= 2, "%s human can path through door" % tag)
+		if not b.is_breached():
+			runner.assert_eq(town_map.nav_grid.find_world_path(b_outside, b_inside, true).size(), 0, "%s zombie blocked by closed door" % tag)
