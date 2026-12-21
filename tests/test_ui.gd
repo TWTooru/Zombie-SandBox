@@ -1,0 +1,118 @@
+extends RefCounted
+
+## Unit tests for Module 7 UI components (UIThemeBuilder, TopBarHUD, ParamDrawer, PopulationChart, InspectorAndLog).
+
+
+func run(runner: Node) -> bool:
+	SimConfig.reset_to_defaults()
+
+	var theme := UIThemeBuilder.build_dark_theme()
+	runner.assert_true(theme != null, "dark theme builds cleanly")
+	runner.assert_true(theme.default_font != null, "embedded Traditional Chinese font loads into Theme")
+
+	var chart := PopulationChart.new()
+	chart.record_sample(1.0, 249, 1)
+	chart.record_sample(10.0, 120, 130)
+	runner.assert_eq(chart.samples.size(), 2, "chart records population samples")
+	chart.clear()
+	runner.assert_eq(chart.samples.size(), 0, "chart clears on reset")
+
+	var hud := TopBarHUD.new()
+	runner.add_child(hud)
+	runner.assert_eq(hud.mouse_filter, Control.MOUSE_FILTER_STOP, "TopBarHUD blocks click-through")
+	hud.update_status("Day 015 08:00", false, 180, 25, 60, 10)
+	hud.show_outcome_banner("人類撐過了 42 天")
+	runner.assert_true(hud.get_outcome_text().contains("42"), "HUD displays outcome summary")
+	hud.hide_outcome_banner()
+	runner.assert_eq(hud.get_outcome_text(), "", "hide_outcome_banner clears outcome text")
+
+	# Verify TopBarHUD speed & reset interactions with SimConfig / SimEvents
+	var speed_events: Array[float] = []
+	var reset_calls: Array[int] = []
+	var speed_cb := func(mult: float) -> void: speed_events.append(mult)
+	var reset_cb := func() -> void: reset_calls.append(1)
+	SimEvents.speed_changed.connect(speed_cb)
+	SimEvents.simulation_reset_requested.connect(reset_cb)
+
+	hud.set_speed(5.0)
+	runner.assert_eq(SimConfig.sim_speed, 5.0, "TopBarHUD updates SimConfig.sim_speed")
+	runner.assert_eq(speed_events, [5.0], "TopBarHUD emits SimEvents.speed_changed")
+	SimConfig.initial_population = 9999
+	hud.trigger_reset()
+	runner.assert_eq(SimConfig.initial_population, 500, "TopBarHUD reset sanitizes SimConfig")
+	runner.assert_eq(reset_calls.size(), 1, "TopBarHUD reset emits simulation_reset_requested")
+
+	SimEvents.speed_changed.disconnect(speed_cb)
+	SimEvents.simulation_reset_requested.disconnect(reset_cb)
+	SimConfig.reset_to_defaults()
+
+	# Verify ParamDrawer binds directly to SimConfig and toggles collapse cleanly
+	var drawer := ParamDrawer.new()
+	runner.add_child(drawer)
+	runner.assert_eq(drawer.mouse_filter, Control.MOUSE_FILTER_STOP, "ParamDrawer blocks click-through")
+	drawer.set_collapsed(true)
+	runner.assert_true(drawer.is_collapsed(), "ParamDrawer collapses")
+	drawer.set_collapsed(false)
+	runner.assert_true(not drawer.is_collapsed(), "ParamDrawer expands")
+
+	drawer._pop_slider.value = 320.0
+	runner.assert_eq(SimConfig.initial_population, 320, "ParamDrawer slider updates SimConfig.initial_population")
+	drawer._inf_slider.value = 4.0
+	runner.assert_eq(SimConfig.initial_infected, 4, "ParamDrawer slider updates SimConfig.initial_infected")
+	drawer._armed_slider.value = 0.25
+	runner.assert_true(is_equal_approx(SimConfig.armed_ratio, 0.25), "ParamDrawer slider updates SimConfig.armed_ratio")
+	drawer._infect_chance_slider.value = 0.65
+	runner.assert_true(is_equal_approx(SimConfig.infection_chance, 0.65), "ParamDrawer updates SimConfig.infection_chance")
+	drawer._noise_slider.value = 2.0
+	runner.assert_true(is_equal_approx(SimConfig.noise_multiplier, 2.0), "ParamDrawer updates SimConfig.noise_multiplier")
+	drawer._accuracy_slider.value = 1.5
+	runner.assert_true(is_equal_approx(SimConfig.weapon_accuracy_multiplier, 1.5), "ParamDrawer updates weapon_accuracy_multiplier")
+	drawer._zspeed_slider.value = 1.8
+	runner.assert_true(is_equal_approx(SimConfig.zombie_speed_multiplier, 1.8), "ParamDrawer updates zombie_speed_multiplier")
+	drawer._evo_slider.value = 2.5
+	runner.assert_true(is_equal_approx(SimConfig.evolution_rate, 2.5), "ParamDrawer updates evolution_rate")
+	drawer._sound_waves_check.button_pressed = false
+	runner.assert_eq(SimConfig.show_sound_waves, false, "ParamDrawer toggle updates show_sound_waves")
+	drawer._infinite_ammo_check.button_pressed = true
+	runner.assert_eq(SimConfig.infinite_ammo, true, "ParamDrawer toggle updates infinite_ammo")
+	drawer._spawn_option.select(1)
+	drawer._spawn_option.item_selected.emit(1)
+	runner.assert_eq(SimConfig.patient_zero_spawn, SimConfigNode.SpawnMode.RANDOM, "ParamDrawer updates patient_zero_spawn")
+
+	SimConfig.reset_to_defaults()
+	drawer.sync_from_config()
+	runner.assert_eq(int(drawer._pop_slider.value), SimConfigNode.DEFAULT_INITIAL_POPULATION, "ParamDrawer syncs back from SimConfig")
+
+	# Verify InspectorAndLog and freed-agent safety
+	var panel := InspectorAndLog.new()
+	runner.add_child(panel)
+	runner.assert_eq(panel.mouse_filter, Control.MOUSE_FILTER_IGNORE, "InspectorAndLog root VBox ignores empty gap clicks")
+	panel.append_log("[Day 1] 醫院出現零號病人")
+	runner.assert_eq(panel.get_log_count(), 1, "event log records milestone")
+	panel.clear_log()
+	runner.assert_eq(panel.get_log_count(), 0, "event log clears on reset")
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 17
+	var ag := Agent.new()
+	ag.setup(17, AgentStats.Role.ARMED, rng)
+	var followed: Array[Node2D] = []
+	var follow_cb := func(target: Node2D) -> void: followed.append(target)
+	SimEvents.camera_follow_requested.connect(follow_cb)
+
+	SimEvents.agent_selected.emit(ag)
+	runner.assert_true(panel.get_inspector_title().contains("#017"), "inspector displays selected agent #017 via SimEvents.agent_selected")
+	panel._follow_button.pressed.emit()
+	runner.assert_eq(followed.size(), 1, "follow button emits camera_follow_requested")
+	SimEvents.camera_follow_requested.disconnect(follow_cb)
+
+	ag.free()
+	panel.refresh_inspected_agent() # must not error after agent freed!
+	runner.assert_true(not panel.get_inspector_title().contains("#017"), "inspector clears freed agent safely")
+
+	chart.free()
+	hud.free()
+	drawer.free()
+	panel.free()
+	SimConfig.reset_to_defaults()
+	return true
