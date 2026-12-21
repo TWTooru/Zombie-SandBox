@@ -46,11 +46,14 @@ func run(runner: Node) -> bool:
 	for test_seed: int in [1, 2, 3, 4, 5, 20261221]:
 		multi_town.generate_town(test_seed)
 		_verify_all_buildings(runner, multi_town, "seed_%d" % test_seed)
-		var hosp: BuildingZone = multi_town.get_buildings_by_type(BuildingZone.BuildingType.HOSPITAL)[0]
-		if hosp.tile_rect.position.x < 44:
-			saw_col1_hospital = true
-		else:
-			saw_col2_hospital = true
+		var hospitals := multi_town.get_buildings_by_type(BuildingZone.BuildingType.HOSPITAL)
+		runner.assert_eq(hospitals.size(), 1, "seed_%d has 1 hospital" % test_seed)
+		if hospitals.size() == 1:
+			var hosp: BuildingZone = hospitals[0]
+			if hosp.tile_rect.position.x < 44:
+				saw_col1_hospital = true
+			else:
+				saw_col2_hospital = true
 	runner.assert_true(saw_col1_hospital and saw_col2_hospital, "tested seeds cover both hospital_col == 1 and hospital_col == 2")
 	multi_town.free()
 
