@@ -124,6 +124,53 @@ func run(runner: Node) -> bool:
 	ephemeral.free()
 	runner.assert_eq(grid.query_radius(Vector2(60, 60), 20.0).size(), 0, "spatial grid skips and prunes freed agents")
 
+	# Stronghold BuildingZone types, door orientation, ammo replenishment, landmarks, and interior_tiles
+	runner.assert_eq(BuildingZone.BuildingType.TRANSIT_HUB, 3, "BuildingType.TRANSIT_HUB == 3")
+	runner.assert_eq(BuildingZone.BuildingType.SUPERMARKET, 4, "BuildingType.SUPERMARKET == 4")
+	runner.assert_eq(BuildingZone.BuildingType.PRISON, 5, "BuildingType.PRISON == 5")
+	runner.assert_eq(BuildingZone.BuildingType.FARM, 6, "BuildingType.FARM == 6")
+
+	var bz := BuildingZone.new()
+	runner.assert_eq(bz.door_outward, Vector2i(0, 1), "BuildingZone default door_outward is south (0, 1)")
+	bz.door_tile = Vector2i(10, 20)
+	bz.door_outward = Vector2i(-1, 0)
+	runner.assert_eq(bz.get_outside_door_tile(), Vector2i(9, 20), "west door outside tile is (9, 20)")
+	runner.assert_eq(bz.get_outside_door_world_pos(16), Vector2(152.0, 328.0), "west door outside world pos")
+	runner.assert_eq(bz.get_inside_door_world_pos(16), Vector2(184.0, 328.0), "west door inside world pos")
+
+	var ammo_types := [BuildingZone.BuildingType.ARMORY, BuildingZone.BuildingType.PRISON]
+	var non_ammo_types := [
+		BuildingZone.BuildingType.HOUSE,
+		BuildingZone.BuildingType.HOSPITAL,
+		BuildingZone.BuildingType.TRANSIT_HUB,
+		BuildingZone.BuildingType.SUPERMARKET,
+		BuildingZone.BuildingType.FARM,
+	]
+	for t: int in ammo_types:
+		bz.building_type = t
+		runner.assert_true(bz.can_replenish_ammo(), "building_type %d can replenish ammo" % t)
+	for t: int in non_ammo_types:
+		bz.building_type = t
+		runner.assert_true(not bz.can_replenish_ammo(), "building_type %d cannot replenish ammo" % t)
+
+	bz.building_type = BuildingZone.BuildingType.HOUSE
+	runner.assert_true(not bz.is_major_landmark(), "HOUSE is not a major landmark")
+	for t: int in [
+		BuildingZone.BuildingType.HOSPITAL,
+		BuildingZone.BuildingType.ARMORY,
+		BuildingZone.BuildingType.TRANSIT_HUB,
+		BuildingZone.BuildingType.SUPERMARKET,
+		BuildingZone.BuildingType.PRISON,
+		BuildingZone.BuildingType.FARM,
+	]:
+		bz.building_type = t
+		runner.assert_true(bz.is_major_landmark(), "stronghold type %d is a major landmark" % t)
+
+	var interior_sample_rng := RandomNumberGenerator.new()
+	interior_sample_rng.seed = 42
+	bz.interior_tiles = [Vector2i(12, 12)]
+	runner.assert_eq(bz.random_interior_world_pos(interior_sample_rng, 16), Vector2(200.0, 200.0), "random_interior_world_pos samples interior_tiles")
+
 	for occ in occupants_temp:
 		occ.free()
 	orphan_town.free()
