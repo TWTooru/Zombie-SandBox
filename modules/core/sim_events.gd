@@ -1,0 +1,33 @@
+class_name SimEventsBus
+extends Node
+
+## Global simulation event bus autoload (`SimEvents`).
+
+@warning_ignore("unused_signal")
+signal simulation_reset_requested()
+@warning_ignore("unused_signal")
+signal speed_changed(multiplier: float)
+@warning_ignore("unused_signal")
+signal sound_emitted(world_pos: Vector2, radius: float, intensity: float, kind: StringName)
+@warning_ignore("unused_signal")
+signal agent_spawned(agent: Node2D)
+@warning_ignore("unused_signal")
+signal agent_infected(agent: Node2D)
+@warning_ignore("unused_signal")
+signal agent_died(agent: Node2D, cause: StringName)
+@warning_ignore("unused_signal")
+signal agent_converted(agent: Node2D, mutation: int)
+@warning_ignore("unused_signal")
+signal building_breached(building_id: int, building_name: String)
+@warning_ignore("unused_signal")
+signal hour_passed(day: int, hour: int)
+@warning_ignore("unused_signal")
+signal day_passed(day: int)
+@warning_ignore("unused_signal")
+signal evolution_triggered(tier: int, mutation_name: String, description: String)
+@warning_ignore("unused_signal")
+signal agent_selected(agent: Node2D)
+@warning_ignore("unused_signal")
+signal camera_follow_requested(agent: Node2D)
+@warning_ignore("unused_signal")
+signal simulation_ended(outcome: StringName, summary: String)
