@@ -1,10 +1,10 @@
 class_name TownMap
 extends Node2D
 
-## Procedural town map generator owning TileMapLayer visuals, BuildingZones, and NavigationGrid.
+## Procedural 264x180 regional map generator owning TileMapLayer visuals, BuildingZones, landmarks, and NavigationGrid.
 
-const MAP_WIDTH_TILES: int = 88
-const MAP_HEIGHT_TILES: int = 60
+const MAP_WIDTH_TILES: int = 264
+const MAP_HEIGHT_TILES: int = 180
 const TILE_SIZE: int = 16
 
 const TILE_GRASS: int = 0
@@ -15,42 +15,65 @@ const TILE_ARMORY_FLOOR: int = 4
 const TILE_HOUSE_FLOOR: int = 5
 const TILE_DOOR_CLOSED: int = 6
 const TILE_DOOR_BROKEN: int = 7
+const TILE_WATER: int = 8
+const TILE_BRIDGE: int = 9
+const TILE_SUPERMARKET_FLOOR: int = 10
+const TILE_PRISON_WALL: int = 11
+const TILE_PRISON_FLOOR: int = 12
+const TILE_TRANSIT_FLOOR: int = 13
+const TILE_FARM_FLOOR: int = 14
+const TILE_FARMLAND: int = 15
+
+const ATLAS_TILE_COUNT: int = 16
 
 const HORIZONTAL_ROADS: Array[Vector2i] = [
 	Vector2i(2, 3),
-	Vector2i(15, 16),
-	Vector2i(28, 29),
-	Vector2i(41, 42),
-	Vector2i(55, 56),
+	Vector2i(46, 49),
+	Vector2i(88, 90),
+	Vector2i(128, 131),
+	Vector2i(175, 176),
 ]
 
 const VERTICAL_ROADS: Array[Vector2i] = [
 	Vector2i(2, 3),
-	Vector2i(21, 22),
-	Vector2i(42, 44),
-	Vector2i(64, 65),
-	Vector2i(84, 85),
+	Vector2i(40, 42),
+	Vector2i(78, 81),
+	Vector2i(118, 121),
+	Vector2i(156, 158),
+	Vector2i(188, 190),
 ]
 
 const BLOCK_X_RANGES: Array[Vector2i] = [
-	Vector2i(4, 20),
-	Vector2i(23, 41),
-	Vector2i(45, 63),
-	Vector2i(66, 83),
+	Vector2i(4, 39),
+	Vector2i(43, 77),
+	Vector2i(82, 117),
+	Vector2i(122, 155),
+	Vector2i(159, 187),
 ]
 
 const BLOCK_Y_RANGES: Array[Vector2i] = [
-	Vector2i(4, 14),
-	Vector2i(17, 27),
-	Vector2i(30, 40),
-	Vector2i(43, 54),
+	Vector2i(4, 45),
+	Vector2i(50, 87),
+	Vector2i(91, 127),
+	Vector2i(132, 174),
 ]
 
+const WEST_SHORE_ROAD_MAX_X: int = 190
+const WEST_SHORE_ROAD_MAX_Y: int = 176
+const BRIDGE_X_START: int = 188
+const BRIDGE_X_END: int = 216
+const NORTH_BRIDGE_Y: Vector2i = Vector2i(46, 49)
+const SOUTH_BRIDGE_Y: Vector2i = Vector2i(128, 131)
+const RURAL_ROAD_X: Vector2i = Vector2i(215, 216)
+const RURAL_ROAD_Y: Vector2i = Vector2i(24, 156)
+
 var buildings: Array[BuildingZone] = []
+var landmarks: Array[Dictionary] = []
 var nav_grid: NavigationGrid = NavigationGrid.new()
 var tile_layer: TileMapLayer = null
 
-var _atlas_cols: int = 8
+var _atlas_cols: int = ATLAS_TILE_COUNT
+var _atlas_tile_count: int = ATLAS_TILE_COUNT
 var _open_walkable_tiles: Array[Vector2i] = []
 
 
@@ -66,9 +89,10 @@ static func is_wall_occluded(pos_a: Vector2, pos_b: Vector2, town: TownMap) -> b
 	return false
 
 
-## Generates the 88x60 town layout, buildings, navigation grids, and TileMapLayer visuals.
+## Generates the 264x180 regional layout with river, dual bridges, spacious strongholds, east-shore farm, and navigation grids.
 func generate_town(seed_value: int, tileset_texture: Texture2D = null) -> void:
 	buildings.clear()
+	landmarks.clear()
 	_open_walkable_tiles.clear()
 	nav_grid.setup(MAP_WIDTH_TILES, MAP_HEIGHT_TILES, TILE_SIZE)
 
@@ -85,7 +109,41 @@ func generate_town(seed_value: int, tileset_texture: Texture2D = null) -> void:
 	tile_kinds.resize(MAP_WIDTH_TILES * MAP_HEIGHT_TILES)
 	tile_kinds.fill(TILE_GRASS)
 
-	# Paint perimeter walls
+	_paint_perimeter_walls(tile_kinds)
+	_paint_west_shore_roads(tile_kinds)
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+
+	# Paint winding river and east-shore rural spine road, then carve bridges across both main arteries.
+	var river_phase: float = rng.randf_range(0.0, TAU)
+	_paint_river(tile_kinds, river_phase)
+	_paint_road_rect(tile_kinds, RURAL_ROAD_X.x, RURAL_ROAD_Y.x, RURAL_ROAD_X.y, RURAL_ROAD_Y.y)
+	_paint_bridge(tile_kinds, BRIDGE_X_START, NORTH_BRIDGE_Y.x, BRIDGE_X_END, NORTH_BRIDGE_Y.y)
+	_paint_bridge(tile_kinds, BRIDGE_X_START, SOUTH_BRIDGE_Y.x, BRIDGE_X_END, SOUTH_BRIDGE_Y.y)
+
+	var next_id: int = 1
+	var house_num: int = 1
+
+	var placed_counts := _populate_west_shore(tile_kinds, rng, next_id, house_num)
+	next_id = placed_counts.x
+	house_num = placed_counts.y
+
+	_populate_east_shore(tile_kinds, rng, next_id, house_num)
+	_populate_landmarks(river_phase)
+
+	# Commit tile visuals and collect outdoor walkable spawn tiles.
+	for y in range(MAP_HEIGHT_TILES):
+		var row_offset: int = y * MAP_WIDTH_TILES
+		for x in range(MAP_WIDTH_TILES):
+			var tile := Vector2i(x, y)
+			var kind: int = tile_kinds[row_offset + x]
+			tile_layer.set_cell(tile, 0, _atlas_coords(kind))
+			if kind == TILE_GRASS or kind == TILE_ROAD or kind == TILE_BRIDGE or kind == TILE_FARMLAND:
+				_open_walkable_tiles.append(tile)
+
+
+func _paint_perimeter_walls(tile_kinds: Array[int]) -> void:
 	for x in range(MAP_WIDTH_TILES):
 		_mark_wall(tile_kinds, Vector2i(x, 0))
 		_mark_wall(tile_kinds, Vector2i(x, MAP_HEIGHT_TILES - 1))
@@ -93,82 +151,359 @@ func generate_town(seed_value: int, tileset_texture: Texture2D = null) -> void:
 		_mark_wall(tile_kinds, Vector2i(0, y))
 		_mark_wall(tile_kinds, Vector2i(MAP_WIDTH_TILES - 1, y))
 
-	# Paint street grid
-	for r in HORIZONTAL_ROADS:
-		for y in range(r.x, r.y + 1):
-			for x in range(2, MAP_WIDTH_TILES - 2):
-				_mark_road(tile_kinds, Vector2i(x, y))
-	for r in VERTICAL_ROADS:
-		for x in range(r.x, r.y + 1):
-			for y in range(2, MAP_HEIGHT_TILES - 3):
-				_mark_road(tile_kinds, Vector2i(x, y))
 
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_value
+func _paint_west_shore_roads(tile_kinds: Array[int]) -> void:
+	for r: Vector2i in HORIZONTAL_ROADS:
+		_paint_road_rect(tile_kinds, 2, r.x, WEST_SHORE_ROAD_MAX_X, r.y)
+	for r: Vector2i in VERTICAL_ROADS:
+		_paint_road_rect(tile_kinds, r.x, 2, r.y, WEST_SHORE_ROAD_MAX_Y)
 
-	# Assign building types to the 4x4 grid of city blocks
+
+func _paint_road_rect(tile_kinds: Array[int], x0: int, y0: int, x1: int, y1: int) -> void:
+	var min_x: int = maxi(1, x0)
+	var max_x: int = mini(MAP_WIDTH_TILES - 2, x1)
+	var min_y: int = maxi(1, y0)
+	var max_y: int = mini(MAP_HEIGHT_TILES - 2, y1)
+	for y in range(min_y, max_y + 1):
+		for x in range(min_x, max_x + 1):
+			_mark_road(tile_kinds, Vector2i(x, y))
+
+
+func _river_center_x(y: int, phase: float) -> int:
+	return 200 + roundi(sin(float(y) * 0.055 + phase) * 3.5)
+
+
+func _paint_river(tile_kinds: Array[int], phase: float) -> void:
+	for y in range(1, MAP_HEIGHT_TILES - 1):
+		var cx: int = _river_center_x(y, phase)
+		for x in range(cx - 2, cx + 4):
+			_mark_water(tile_kinds, Vector2i(x, y))
+
+
+func _paint_bridge(tile_kinds: Array[int], x0: int, y0: int, x1: int, y1: int) -> void:
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			var tile := Vector2i(x, y)
+			tile_kinds[tile.y * MAP_WIDTH_TILES + tile.x] = TILE_BRIDGE
+			nav_grid.set_road(tile)
+
+
+func _populate_west_shore(
+	tile_kinds: Array[int],
+	rng: RandomNumberGenerator,
+	start_id: int,
+	start_house_num: int
+) -> Vector2i:
+	var next_id: int = start_id
+	var house_num: int = start_house_num
+
 	var hospital_col: int = rng.randi_range(1, 2)
-	var hospital_row: int = 1
-	var west_armory_row: int = rng.randi_range(1, 2)
-	var east_armory_row: int = rng.randi_range(1, 2)
+	var transit_col: int = 2 if hospital_col == 1 else 1
+	var supermarket_row: int = rng.randi_range(2, 3)
 
-	var next_id: int = 1
-	var house_num: int = 1
+	var assigned := {}
+	assigned[Vector2i(0, 0)] = "prison"
+	assigned[Vector2i(3, 0)] = "armory_city"
+	assigned[Vector2i(hospital_col, 1)] = "hospital"
+	assigned[Vector2i(transit_col, 1)] = "transit"
+	assigned[Vector2i(0, supermarket_row)] = "supermarket"
+	assigned[Vector2i(1, 2)] = "armory_south"
+
 	for row in range(BLOCK_Y_RANGES.size()):
 		for col in range(BLOCK_X_RANGES.size()):
-			var bx_range := BLOCK_X_RANGES[col]
-			var by_range := BLOCK_Y_RANGES[row]
-			var block_w: int = bx_range.y - bx_range.x + 1
-			var block_h: int = by_range.y - by_range.x + 1
+			var bx_range: Vector2i = BLOCK_X_RANGES[col]
+			var by_range: Vector2i = BLOCK_Y_RANGES[row]
+			var block_key := Vector2i(col, row)
 
-			var btype: int = BuildingZone.BuildingType.HOUSE
-			var bname: String = "House #%02d" % house_num
-			var bw: int = rng.randi_range(7, mini(10, block_w - 2))
-			var bh: int = rng.randi_range(5, mini(7, block_h - 2))
-			var door_hp: float = 120.0
-			var max_occ: int = 10
+			if assigned.has(block_key):
+				var kind_tag: String = assigned[block_key]
+				var stronghold: BuildingZone = null
+				match kind_tag:
+					"prison":
+						# Keep prison ending at y <= 25 so (x=25..39, y=28) remains open and walkable.
+						var pw: int = 32
+						var ph: int = 22
+						var px: int = bx_range.x + rng.randi_range(1, 3)
+						var py: int = by_range.x
+						var prect := Rect2i(px, py, pw, ph)
+						stronghold = _place_building(
+							tile_kinds, next_id, "高牆監獄",
+							BuildingZone.BuildingType.PRISON, prect, 780.0, 60, Vector2i(0, 1), rng
+						)
+						_paint_road_rect(tile_kinds, stronghold.door_tile.x, prect.end.y, stronghold.door_tile.x + 1, by_range.y)
+					"armory_city":
+						var aw: int = 20
+						var ah: int = 14
+						var ax: int = _centered_x_in_block(bx_range, aw, rng)
+						var ay: int = by_range.y - ah + 1
+						stronghold = _place_building(
+							tile_kinds, next_id, "市區警局",
+							BuildingZone.BuildingType.ARMORY, Rect2i(ax, ay, aw, ah), 360.0, 28, Vector2i(0, 1), rng
+						)
+					"armory_south":
+						var aw2: int = 20
+						var ah2: int = 14
+						var ax2: int = _centered_x_in_block(bx_range, aw2, rng)
+						var ay2: int = by_range.y - ah2 + 1
+						stronghold = _place_building(
+							tile_kinds, next_id, "南區軍械庫",
+							BuildingZone.BuildingType.ARMORY, Rect2i(ax2, ay2, aw2, ah2), 360.0, 28, Vector2i(0, 1), rng
+						)
+					"hospital":
+						var hw: int = 26
+						var hh: int = 18
+						var hx: int = _centered_x_in_block(bx_range, hw, rng)
+						var hy: int = by_range.y - hh + 1
+						stronghold = _place_building(
+							tile_kinds, next_id, "中央醫院",
+							BuildingZone.BuildingType.HOSPITAL, Rect2i(hx, hy, hw, hh), 320.0, 55, Vector2i(0, 1), rng
+						)
+					"transit":
+						var tw: int = 24
+						var th: int = 14
+						var tx: int = _centered_x_in_block(bx_range, tw, rng)
+						var ty: int = by_range.y - th + 1
+						stronghold = _place_building(
+							tile_kinds, next_id, "公車總站",
+							BuildingZone.BuildingType.TRANSIT_HUB, Rect2i(tx, ty, tw, th), 200.0, 45, Vector2i(0, 1), rng
+						)
+					"supermarket":
+						var sw: int = 30
+						var sh: int = 20
+						var sx: int = _centered_x_in_block(bx_range, sw, rng)
+						var is_south_side: bool = row == 3
+						var sy: int = by_range.x if is_south_side else (by_range.y - sh + 1)
+						var outward: Vector2i = Vector2i(0, -1) if is_south_side else Vector2i(0, 1)
+						stronghold = _place_building(
+							tile_kinds, next_id, "大型量販超市",
+							BuildingZone.BuildingType.SUPERMARKET, Rect2i(sx, sy, sw, sh), 420.0, 65, outward, rng
+						)
+				if stronghold != null:
+					buildings.append(stronghold)
+					next_id += 1
+				continue
 
-			if col == hospital_col and row == hospital_row:
-				btype = BuildingZone.BuildingType.HOSPITAL
-				bname = "Central Hospital"
-				bw = mini(13, block_w - 2)
-				bh = mini(8, block_h - 2)
-				door_hp = 220.0
-				max_occ = 30
-			elif col == 0 and row == west_armory_row:
-				btype = BuildingZone.BuildingType.ARMORY
-				bname = "West Armory"
-				bw = mini(9, block_w - 2)
-				bh = mini(7, block_h - 2)
-				door_hp = 260.0
-				max_occ = 16
-			elif col == 3 and row == east_armory_row:
-				btype = BuildingZone.BuildingType.ARMORY
-				bname = "East Armory"
-				bw = mini(9, block_w - 2)
-				bh = mini(7, block_h - 2)
-				door_hp = 260.0
-				max_occ = 16
-			else:
-				house_num += 1
+			# Residential blocks: keep (1,0) and (2,0) south-facing onto the 4-tile North Main Artery.
+			var force_south_pair: bool = row == 0 and (col == 1 or col == 2)
+			var block_counts := _populate_residential_block(
+				tile_kinds, bx_range, by_range, force_south_pair, rng, next_id, house_num
+			)
+			next_id = block_counts.x
+			house_num = block_counts.y
 
-			var x_slack: int = maxi(0, block_w - bw - 2)
-			var bx: int = bx_range.x + 1 + (rng.randi_range(0, x_slack) if x_slack > 0 else 0)
-			# Keep south wall aligned with the bottom of the block so door_tile + (0, 1) opens directly onto the street.
-			var by: int = by_range.y - bh + 1
-			var rect := Rect2i(bx, by, bw, bh)
-			var building := _place_building(tile_kinds, next_id, bname, btype, rect, door_hp, max_occ, rng)
-			buildings.append(building)
+	return Vector2i(next_id, house_num)
+
+
+func _populate_residential_block(
+	tile_kinds: Array[int],
+	bx_range: Vector2i,
+	by_range: Vector2i,
+	force_south_pair: bool,
+	rng: RandomNumberGenerator,
+	start_id: int,
+	start_house_num: int
+) -> Vector2i:
+	var next_id: int = start_id
+	var house_num: int = start_house_num
+	var block_w: int = bx_range.y - bx_range.x + 1
+
+	if force_south_pair:
+		var wa: int = rng.randi_range(13, 15)
+		var ha: int = rng.randi_range(10, 13)
+		var wb: int = rng.randi_range(13, 15)
+		var hb: int = rng.randi_range(10, 13)
+		var ax: int = bx_range.x + 1
+		var bx: int = bx_range.y - wb
+		var rect_a := Rect2i(ax, by_range.y - ha + 1, wa, ha)
+		var rect_b := Rect2i(bx, by_range.y - hb + 1, wb, hb)
+		buildings.append(_place_house(tile_kinds, next_id, house_num, rect_a, Vector2i(0, 1), rng))
+		next_id += 1
+		house_num += 1
+		buildings.append(_place_house(tile_kinds, next_id, house_num, rect_b, Vector2i(0, 1), rng))
+		next_id += 1
+		house_num += 1
+		return Vector2i(next_id, house_num)
+
+	var place_two: bool = rng.randf() < 0.85
+	if place_two:
+		var side_by_side: bool = block_w >= 34 and rng.randf() < 0.45
+		if side_by_side:
+			var wa2: int = rng.randi_range(13, 15)
+			var ha2: int = rng.randi_range(10, 13)
+			var wb2: int = rng.randi_range(13, 15)
+			var hb2: int = rng.randi_range(10, 13)
+			var rect_left := Rect2i(bx_range.x, by_range.y - ha2 + 1, wa2, ha2)
+			var rect_right := Rect2i(bx_range.y - wb2 + 1, by_range.x, wb2, hb2)
+			buildings.append(_place_house(tile_kinds, next_id, house_num, rect_left, Vector2i(-1, 0), rng))
 			next_id += 1
+			house_num += 1
+			buildings.append(_place_house(tile_kinds, next_id, house_num, rect_right, Vector2i(1, 0), rng))
+			next_id += 1
+			house_num += 1
+		else:
+			var wn: int = rng.randi_range(13, 18)
+			var hn: int = rng.randi_range(10, 13)
+			var ws: int = rng.randi_range(13, 18)
+			var hs: int = rng.randi_range(10, 13)
+			var xn: int = _centered_x_in_block(bx_range, wn, rng)
+			var xs: int = _centered_x_in_block(bx_range, ws, rng)
+			var rect_n := Rect2i(xn, by_range.x, wn, hn)
+			var rect_s := Rect2i(xs, by_range.y - hs + 1, ws, hs)
+			buildings.append(_place_house(tile_kinds, next_id, house_num, rect_n, Vector2i(0, -1), rng))
+			next_id += 1
+			house_num += 1
+			buildings.append(_place_house(tile_kinds, next_id, house_num, rect_s, Vector2i(0, 1), rng))
+			next_id += 1
+			house_num += 1
+	else:
+		var w1: int = rng.randi_range(15, 18)
+		var h1: int = rng.randi_range(11, 14)
+		var dir_choice: int = rng.randi_range(0, 3)
+		var outward := Vector2i(0, 1)
+		var rx: int = _centered_x_in_block(bx_range, w1, rng)
+		var ry: int = by_range.y - h1 + 1
+		match dir_choice:
+			0:
+				outward = Vector2i(0, 1)
+				ry = by_range.y - h1 + 1
+			1:
+				outward = Vector2i(0, -1)
+				ry = by_range.x
+			2:
+				outward = Vector2i(-1, 0)
+				rx = bx_range.x
+				ry = _centered_y_in_block(by_range, h1, rng)
+			_:
+				outward = Vector2i(1, 0)
+				rx = bx_range.y - w1 + 1
+				ry = _centered_y_in_block(by_range, h1, rng)
+		buildings.append(_place_house(tile_kinds, next_id, house_num, Rect2i(rx, ry, w1, h1), outward, rng))
+		next_id += 1
+		house_num += 1
 
-	# Commit tile visuals and collect open/road spawn tiles
-	for y in range(MAP_HEIGHT_TILES):
-		for x in range(MAP_WIDTH_TILES):
-			var tile := Vector2i(x, y)
-			var kind: int = tile_kinds[y * MAP_WIDTH_TILES + x]
-			tile_layer.set_cell(tile, 0, _atlas_coords(kind))
-			if kind == TILE_GRASS or kind == TILE_ROAD:
-				_open_walkable_tiles.append(tile)
+	return Vector2i(next_id, house_num)
+
+
+func _place_house(
+	tile_kinds: Array[int],
+	building_id: int,
+	house_num: int,
+	rect: Rect2i,
+	door_outward: Vector2i,
+	rng: RandomNumberGenerator
+) -> BuildingZone:
+	var door_hp: float = float(rng.randi_range(160, 220))
+	var max_occ: int = rng.randi_range(16, 26)
+	return _place_building(
+		tile_kinds, building_id, "House #%02d" % house_num,
+		BuildingZone.BuildingType.HOUSE, rect, door_hp, max_occ, door_outward, rng
+	)
+
+
+func _populate_east_shore(
+	tile_kinds: Array[int],
+	rng: RandomNumberGenerator,
+	start_id: int,
+	start_house_num: int
+) -> Vector2i:
+	var next_id: int = start_id
+	var house_num: int = start_house_num
+	var farm_in_north: bool = rng.randi_range(0, 1) == 0
+
+	var farm_rect := Rect2i(226, 22 if farm_in_north else 136, 26, 18)
+	var farmland_rect := Rect2i(221, 14 if farm_in_north else 126, 38, 42)
+	_paint_farmland_on_grass(tile_kinds, farmland_rect)
+	var farm := _place_building(
+		tile_kinds, next_id, "偏遠農場",
+		BuildingZone.BuildingType.FARM, farm_rect, 200.0, 40, Vector2i(0, 1), rng
+	)
+	_paint_road_rect(tile_kinds, RURAL_ROAD_X.y + 1, farm_rect.end.y, farm_rect.end.x + 1, farm_rect.end.y + 1)
+	buildings.append(farm)
+	next_id += 1
+
+	var house_slots: Array[Vector2i] = [Vector2i(224, 62), Vector2i(228, 90), Vector2i(224, 114), Vector2i(226, 138)]
+	if not farm_in_north:
+		house_slots = [Vector2i(224, 24), Vector2i(226, 62), Vector2i(228, 90), Vector2i(224, 114)]
+	for slot: Vector2i in house_slots:
+		var hw: int = rng.randi_range(14, 16)
+		var hh: int = rng.randi_range(11, 12)
+		var rect := Rect2i(slot.x, slot.y, hw, hh)
+		var rural_house := _place_building(
+			tile_kinds, next_id, "House #%02d" % house_num,
+			BuildingZone.BuildingType.HOUSE, rect,
+			float(rng.randi_range(160, 220)), rng.randi_range(16, 24), Vector2i(0, 1), rng
+		)
+		_paint_road_rect(tile_kinds, RURAL_ROAD_X.y + 1, rect.end.y, rect.end.x + 1, rect.end.y + 1)
+		buildings.append(rural_house)
+		next_id += 1
+		house_num += 1
+
+	return Vector2i(next_id, house_num)
+
+
+func _paint_farmland_on_grass(tile_kinds: Array[int], rect: Rect2i) -> void:
+	var min_x: int = maxi(1, rect.position.x)
+	var max_x: int = mini(MAP_WIDTH_TILES - 2, rect.end.x - 1)
+	var min_y: int = maxi(1, rect.position.y)
+	var max_y: int = mini(MAP_HEIGHT_TILES - 2, rect.end.y - 1)
+	for y in range(min_y, max_y + 1):
+		var row_offset: int = y * MAP_WIDTH_TILES
+		for x in range(min_x, max_x + 1):
+			if tile_kinds[row_offset + x] == TILE_GRASS:
+				tile_kinds[row_offset + x] = TILE_FARMLAND
+
+
+func _populate_landmarks(river_phase: float) -> void:
+	for b: BuildingZone in buildings:
+		if not b.is_major_landmark():
+			continue
+		landmarks.append({
+			"name": b.building_name,
+			"pos": b.world_rect.position + Vector2(b.world_rect.size.x * 0.5, -10.0),
+			"kind": _landmark_kind_for_type(b.building_type),
+		})
+	var north_mid_y: int = int((NORTH_BRIDGE_Y.x + NORTH_BRIDGE_Y.y) / 2)
+	var south_mid_y: int = int((SOUTH_BRIDGE_Y.x + SOUTH_BRIDGE_Y.y) / 2)
+	landmarks.append({
+		"name": "北側大橋",
+		"pos": Vector2((float(_river_center_x(north_mid_y, river_phase)) + 0.5) * float(TILE_SIZE), float(north_mid_y + 1) * float(TILE_SIZE)),
+		"kind": &"bridge",
+	})
+	landmarks.append({
+		"name": "南側大橋",
+		"pos": Vector2((float(_river_center_x(south_mid_y, river_phase)) + 0.5) * float(TILE_SIZE), float(south_mid_y + 1) * float(TILE_SIZE)),
+		"kind": &"bridge",
+	})
+
+
+func _landmark_kind_for_type(btype: int) -> StringName:
+	match btype:
+		BuildingZone.BuildingType.HOSPITAL:
+			return &"hospital"
+		BuildingZone.BuildingType.ARMORY:
+			return &"armory"
+		BuildingZone.BuildingType.TRANSIT_HUB:
+			return &"transit_hub"
+		BuildingZone.BuildingType.SUPERMARKET:
+			return &"supermarket"
+		BuildingZone.BuildingType.PRISON:
+			return &"prison"
+		BuildingZone.BuildingType.FARM:
+			return &"farm"
+		_:
+			return &"house"
+
+
+func _centered_x_in_block(bx_range: Vector2i, width_tiles: int, rng: RandomNumberGenerator) -> int:
+	var block_w: int = bx_range.y - bx_range.x + 1
+	var slack: int = maxi(0, block_w - width_tiles - 2)
+	return bx_range.x + 1 + (rng.randi_range(0, slack) if slack > 0 else 0)
+
+
+func _centered_y_in_block(by_range: Vector2i, height_tiles: int, rng: RandomNumberGenerator) -> int:
+	var block_h: int = by_range.y - by_range.x + 1
+	var slack: int = maxi(0, block_h - height_tiles - 2)
+	return by_range.x + 1 + (rng.randi_range(0, slack) if slack > 0 else 0)
 
 
 func _place_building(
@@ -179,37 +514,39 @@ func _place_building(
 	rect: Rect2i,
 	door_hp: float,
 	max_occupants: int,
+	door_outward: Vector2i,
 	rng: RandomNumberGenerator
 ) -> BuildingZone:
-	var floor_tile: int = TILE_HOUSE_FLOOR
-	if btype == BuildingZone.BuildingType.HOSPITAL:
-		floor_tile = TILE_HOSPITAL_FLOOR
-	elif btype == BuildingZone.BuildingType.ARMORY:
-		floor_tile = TILE_ARMORY_FLOOR
+	var is_prison: bool = btype == BuildingZone.BuildingType.PRISON
+	var wall_tile: int = TILE_PRISON_WALL if is_prison else TILE_WALL
+	var floor_tile: int = _floor_tile_for_type(btype)
 
 	for y in range(rect.position.y, rect.end.y):
 		for x in range(rect.position.x, rect.end.x):
 			var tile := Vector2i(x, y)
-			var is_border := (
+			var is_border: bool = (
 				x == rect.position.x
 				or x == rect.end.x - 1
 				or y == rect.position.y
 				or y == rect.end.y - 1
 			)
 			if is_border:
-				_mark_wall(tile_kinds, tile)
+				_mark_wall_tile(tile_kinds, tile, wall_tile)
 			else:
 				tile_kinds[y * MAP_WIDTH_TILES + x] = floor_tile
 				nav_grid.set_wall(tile, false)
 
-	var door_x: int = clampi(
-		rect.position.x + int(rect.size.x / 2) + rng.randi_range(-1, 1),
-		rect.position.x + 1,
-		rect.end.x - 2
-	)
-	var door_tile := Vector2i(door_x, rect.end.y - 1)
+	var door_tile := _choose_door_tile(rect, door_outward, rng)
 	tile_kinds[door_tile.y * MAP_WIDTH_TILES + door_tile.x] = TILE_DOOR_CLOSED
 	nav_grid.set_door(door_tile, true)
+
+	var door_inside: Vector2i = door_tile - door_outward
+	if rect.size.x >= 16 and rect.size.y >= 16:
+		for py in range(rect.position.y + 3, rect.end.y - 3, 5):
+			for px in range(rect.position.x + 3, rect.end.x - 3, 5):
+				if maxi(absi(px - door_inside.x), absi(py - door_inside.y)) <= 2:
+					continue
+				_mark_wall_tile(tile_kinds, Vector2i(px, py), wall_tile)
 
 	var zone := BuildingZone.new()
 	zone.building_id = building_id
@@ -222,14 +559,80 @@ func _place_building(
 	)
 	zone.door_tile = door_tile
 	zone.door_world_pos = nav_grid.tile_to_world(door_tile)
+	zone.door_outward = door_outward
 	zone.door_hp = door_hp
 	zone.max_door_hp = door_hp
 	zone.max_occupants = max_occupants
+	zone.interior_tiles = _collect_reachable_interior_tiles(rect, door_inside)
 	return zone
 
 
+func _floor_tile_for_type(btype: int) -> int:
+	match btype:
+		BuildingZone.BuildingType.HOSPITAL:
+			return TILE_HOSPITAL_FLOOR
+		BuildingZone.BuildingType.ARMORY:
+			return TILE_ARMORY_FLOOR
+		BuildingZone.BuildingType.SUPERMARKET:
+			return TILE_SUPERMARKET_FLOOR
+		BuildingZone.BuildingType.PRISON:
+			return TILE_PRISON_FLOOR
+		BuildingZone.BuildingType.TRANSIT_HUB:
+			return TILE_TRANSIT_FLOOR
+		BuildingZone.BuildingType.FARM:
+			return TILE_FARM_FLOOR
+		_:
+			return TILE_HOUSE_FLOOR
+
+
+func _choose_door_tile(rect: Rect2i, door_outward: Vector2i, rng: RandomNumberGenerator) -> Vector2i:
+	if door_outward == Vector2i(0, -1):
+		var nx: int = clampi(rect.position.x + int(rect.size.x / 2) + rng.randi_range(-1, 1), rect.position.x + 1, rect.end.x - 2)
+		return Vector2i(nx, rect.position.y)
+	if door_outward == Vector2i(-1, 0):
+		var wy: int = clampi(rect.position.y + int(rect.size.y / 2) + rng.randi_range(-1, 1), rect.position.y + 1, rect.end.y - 2)
+		return Vector2i(rect.position.x, wy)
+	if door_outward == Vector2i(1, 0):
+		var ey: int = clampi(rect.position.y + int(rect.size.y / 2) + rng.randi_range(-1, 1), rect.position.y + 1, rect.end.y - 2)
+		return Vector2i(rect.end.x - 1, ey)
+	var sx: int = clampi(rect.position.x + int(rect.size.x / 2) + rng.randi_range(-1, 1), rect.position.x + 1, rect.end.x - 2)
+	return Vector2i(sx, rect.end.y - 1)
+
+
+func _collect_reachable_interior_tiles(rect: Rect2i, door_inside: Vector2i) -> Array[Vector2i]:
+	var interior: Array[Vector2i] = []
+	if nav_grid.human_astar.is_point_solid(door_inside):
+		return interior
+	var visited: Dictionary = {door_inside: true}
+	var queue: Array[Vector2i] = [door_inside]
+	var head: int = 0
+	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	while head < queue.size():
+		var cur: Vector2i = queue[head]
+		head += 1
+		interior.append(cur)
+		for dir: Vector2i in dirs:
+			var nxt: Vector2i = cur + dir
+			if nxt.x <= rect.position.x or nxt.x >= rect.end.x - 1 or nxt.y <= rect.position.y or nxt.y >= rect.end.y - 1:
+				continue
+			if visited.has(nxt) or nav_grid.human_astar.is_point_solid(nxt):
+				continue
+			visited[nxt] = true
+			queue.append(nxt)
+	return interior
+
+
 func _mark_wall(tile_kinds: Array[int], tile: Vector2i) -> void:
-	tile_kinds[tile.y * MAP_WIDTH_TILES + tile.x] = TILE_WALL
+	_mark_wall_tile(tile_kinds, tile, TILE_WALL)
+
+
+func _mark_wall_tile(tile_kinds: Array[int], tile: Vector2i, tile_kind: int) -> void:
+	tile_kinds[tile.y * MAP_WIDTH_TILES + tile.x] = tile_kind
+	nav_grid.set_wall(tile, true)
+
+
+func _mark_water(tile_kinds: Array[int], tile: Vector2i) -> void:
+	tile_kinds[tile.y * MAP_WIDTH_TILES + tile.x] = TILE_WATER
 	nav_grid.set_wall(tile, true)
 
 
@@ -239,24 +642,44 @@ func _mark_road(tile_kinds: Array[int], tile: Vector2i) -> void:
 
 
 func _setup_tileset(tex: Texture2D) -> void:
-	_atlas_cols = maxi(1, int(tex.get_width() / TILE_SIZE))
+	_atlas_tile_count = maxi(1, int(tex.get_width() / TILE_SIZE))
+	_atlas_cols = _atlas_tile_count
 	var ts := TileSet.new()
 	ts.tile_size = Vector2i(TILE_SIZE, TILE_SIZE)
 	var atlas := TileSetAtlasSource.new()
 	atlas.texture = tex
 	atlas.texture_region_size = Vector2i(TILE_SIZE, TILE_SIZE)
-	for idx in range(8):
-		atlas.create_tile(_atlas_coords(idx))
+	var create_count: int = mini(ATLAS_TILE_COUNT, _atlas_tile_count)
+	for idx in range(create_count):
+		atlas.create_tile(Vector2i(idx % _atlas_cols, int(idx / _atlas_cols)))
 	ts.add_source(atlas, 0)
 	tile_layer.tile_set = ts
 
 
 func _atlas_coords(tile_index: int) -> Vector2i:
-	return Vector2i(tile_index % _atlas_cols, int(tile_index / _atlas_cols))
+	var idx: int = tile_index
+	if idx >= _atlas_tile_count:
+		match idx:
+			TILE_WATER, TILE_FARMLAND:
+				idx = TILE_GRASS
+			TILE_BRIDGE:
+				idx = TILE_ROAD
+			TILE_PRISON_WALL:
+				idx = TILE_WALL
+			TILE_SUPERMARKET_FLOOR, TILE_TRANSIT_FLOOR:
+				idx = TILE_HOSPITAL_FLOOR
+			TILE_PRISON_FLOOR:
+				idx = TILE_ARMORY_FLOOR
+			TILE_FARM_FLOOR:
+				idx = TILE_HOUSE_FLOOR
+			_:
+				idx = TILE_GRASS
+	idx = clampi(idx, 0, _atlas_tile_count - 1)
+	return Vector2i(idx % _atlas_cols, int(idx / _atlas_cols))
 
 
 func _create_fallback_tileset_texture() -> ImageTexture:
-	var img := Image.create(TILE_SIZE * 8, TILE_SIZE, false, Image.FORMAT_RGBA8)
+	var img := Image.create(TILE_SIZE * ATLAS_TILE_COUNT, TILE_SIZE, false, Image.FORMAT_RGBA8)
 	var base_colors: Array[Color] = [
 		Color(0.18, 0.30, 0.20), # 0: grass
 		Color(0.21, 0.22, 0.26), # 1: road
@@ -266,8 +689,16 @@ func _create_fallback_tileset_texture() -> ImageTexture:
 		Color(0.48, 0.35, 0.24), # 5: house floor
 		Color(0.65, 0.45, 0.24), # 6: closed door
 		Color(0.27, 0.20, 0.16), # 7: broken door
+		Color(0.11, 0.28, 0.48), # 8: water
+		Color(0.35, 0.37, 0.41), # 9: bridge
+		Color(0.84, 0.87, 0.90), # 10: supermarket floor
+		Color(0.22, 0.24, 0.27), # 11: prison wall
+		Color(0.29, 0.31, 0.34), # 12: prison floor
+		Color(0.42, 0.45, 0.50), # 13: transit floor
+		Color(0.56, 0.38, 0.21), # 14: farm floor
+		Color(0.31, 0.21, 0.13), # 15: farmland
 	]
-	for idx in range(8):
+	for idx in range(ATLAS_TILE_COUNT):
 		var ox: int = idx * TILE_SIZE
 		var base: Color = base_colors[idx]
 		for py in range(TILE_SIZE):
@@ -277,11 +708,17 @@ func _create_fallback_tileset_texture() -> ImageTexture:
 					col = base.darkened(0.15)
 				elif idx == TILE_ROAD and (py == 7 or py == 8) and (px % 4 < 2):
 					col = base.lightened(0.14)
-				elif idx == TILE_WALL and (py % 4 == 0 or (px + (py / 4) * 4) % 8 == 0):
+				elif (idx == TILE_WALL or idx == TILE_PRISON_WALL) and (py % 4 == 0 or (px + int(py / 4) * 4) % 8 == 0):
 					col = base.darkened(0.25)
-				elif (idx == TILE_HOSPITAL_FLOOR or idx == TILE_ARMORY_FLOOR) and (px == 0 or py == 0):
+				elif idx == TILE_WATER and (py == 3 or py == 11) and (px % 6 < 2):
+					col = base.lightened(0.22)
+				elif idx == TILE_BRIDGE and (py == 0 or py == 15):
+					col = base.darkened(0.35)
+				elif idx == TILE_FARMLAND and py % 4 == 2 and px % 3 != 0:
+					col = Color(0.25, 0.55, 0.22)
+				elif (idx == TILE_HOSPITAL_FLOOR or idx == TILE_ARMORY_FLOOR or idx == TILE_SUPERMARKET_FLOOR or idx == TILE_TRANSIT_FLOOR or idx == TILE_PRISON_FLOOR) and (px == 0 or py == 0):
 					col = base.darkened(0.10)
-				elif idx == TILE_HOUSE_FLOOR and (py % 4 == 0):
+				elif (idx == TILE_HOUSE_FLOOR or idx == TILE_FARM_FLOOR) and (py % 4 == 0):
 					col = base.darkened(0.14)
 				elif idx == TILE_DOOR_CLOSED and (px == 0 or px == 15 or py == 0 or py == 15):
 					col = base.darkened(0.35)
@@ -300,7 +737,7 @@ func get_nearest_shelter(world_pos: Vector2) -> BuildingZone:
 	var best_any: BuildingZone = null
 	var best_any_dist: float = INF
 
-	for b in buildings:
+	for b: BuildingZone in buildings:
 		var d: float = b.door_world_pos.distance_squared_to(world_pos)
 		if b.can_enter() and d < best_enterable_dist:
 			best_enterable_dist = d
@@ -322,7 +759,7 @@ func get_nearest_shelter(world_pos: Vector2) -> BuildingZone:
 ## Returns all buildings matching the specified BuildingZone.BuildingType.
 func get_buildings_by_type(btype: int) -> Array[BuildingZone]:
 	var out: Array[BuildingZone] = []
-	for b in buildings:
+	for b: BuildingZone in buildings:
 		if b.building_type == btype:
 			out.append(b)
 	return out
@@ -342,9 +779,39 @@ func damage_building_door(building: BuildingZone, amount: float) -> bool:
 	return just_breached
 
 
-## Returns a random walkable road or open grass world position.
+## Returns a random walkable road or open grass/bridge/farmland world position.
 func random_road_or_open_pos(rng: RandomNumberGenerator) -> Vector2:
 	if _open_walkable_tiles.is_empty():
 		return Vector2(float(MAP_WIDTH_TILES * TILE_SIZE) * 0.5, float(MAP_HEIGHT_TILES * TILE_SIZE) * 0.5)
 	var idx: int = rng.randi_range(0, _open_walkable_tiles.size() - 1)
 	return nav_grid.tile_to_world(_open_walkable_tiles[idx])
+
+
+## Returns a random outdoor walkable world position within max_radius_px of origin_world.
+func random_nearby_walkable_pos(origin_world: Vector2, max_radius_px: float, rng: RandomNumberGenerator) -> Vector2:
+	if max_radius_px <= 0.0:
+		return random_road_or_open_pos(rng)
+	var origin_tile: Vector2i = nav_grid.world_to_tile(origin_world)
+	var radius_tiles: float = max_radius_px / float(TILE_SIZE)
+	var max_dist_px: float = max_radius_px + float(TILE_SIZE)
+	for _attempt in range(16):
+		var angle: float = rng.randf_range(0.0, TAU)
+		var dist_tiles: float = sqrt(rng.randf()) * radius_tiles
+		var cx: int = clampi(origin_tile.x + roundi(cos(angle) * dist_tiles), 1, MAP_WIDTH_TILES - 2)
+		var cy: int = clampi(origin_tile.y + roundi(sin(angle) * dist_tiles), 1, MAP_HEIGHT_TILES - 2)
+		var cand := Vector2i(cx, cy)
+		if nav_grid.zombie_astar.is_point_solid(cand):
+			continue
+		if _is_tile_in_any_building(cand):
+			continue
+		var world_pos: Vector2 = nav_grid.tile_to_world(cand)
+		if world_pos.distance_to(origin_world) <= max_dist_px:
+			return world_pos
+	return random_road_or_open_pos(rng)
+
+
+func _is_tile_in_any_building(tile: Vector2i) -> bool:
+	for b: BuildingZone in buildings:
+		if b.tile_rect.has_point(tile):
+			return true
+	return false
