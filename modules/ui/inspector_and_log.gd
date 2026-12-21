@@ -106,7 +106,7 @@ func _build_layout() -> void:
 	_log_panel.add_child(log_vbox)
 
 	var log_header := Label.new()
-	log_header.text = "📜 事件日誌"
+	log_header.text = "事件日誌"
 	log_header.modulate = Color(0.95, 0.86, 0.62, 1.0)
 	log_vbox.add_child(log_header)
 

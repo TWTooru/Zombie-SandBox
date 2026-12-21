@@ -57,7 +57,7 @@ func _build_layout() -> void:
 
 	_toggle_button = Button.new()
 	_toggle_button.name = "CollapseToggle"
-	_toggle_button.text = "⚙ 參數面板"
+	_toggle_button.text = "參數面板"
 	_toggle_button.focus_mode = Control.FOCUS_NONE
 	_toggle_button.pressed.connect(_on_toggle_pressed)
 	_root_vbox.add_child(_toggle_button)
@@ -144,7 +144,7 @@ func _build_layout() -> void:
 	_controls_box.add_child(btn_row)
 
 	var apply_btn := Button.new()
-	apply_btn.text = "🔄 套用並重開"
+	apply_btn.text = "套用並重開"
 	apply_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	apply_btn.focus_mode = Control.FOCUS_NONE
 	apply_btn.pressed.connect(_on_apply_reset_pressed)

@@ -4,7 +4,7 @@ extends PanelContainer
 ## Top HUD bar displaying simulation clock, population counts, speed controls, reset, and outcome banner.
 
 const SPEED_STEPS: Array[Dictionary] = [
-	{"speed": 0.0, "label": "⏸"},
+	{"speed": 0.0, "label": "暫停"},
 	{"speed": 1.0, "label": "1x"},
 	{"speed": 2.0, "label": "2x"},
 	{"speed": 5.0, "label": "5x"},
@@ -57,7 +57,7 @@ func _build_layout() -> void:
 
 	_time_label = Label.new()
 	_time_label.name = "TimeLabel"
-	_time_label.text = "[Day 001 02:00 ☀]"
+	_time_label.text = "[Day 001 02:00 白天]"
 	_top_hbox.add_child(_time_label)
 
 	_counts_label = Label.new()
@@ -89,7 +89,7 @@ func _build_layout() -> void:
 
 	_reset_button = Button.new()
 	_reset_button.name = "ResetButton"
-	_reset_button.text = "🔄 重開"
+	_reset_button.text = "重開"
 	_reset_button.focus_mode = Control.FOCUS_NONE
 	_reset_button.pressed.connect(trigger_reset)
 	_top_hbox.add_child(_reset_button)
@@ -113,7 +113,7 @@ func _build_layout() -> void:
 	banner_hbox.add_child(_outcome_label)
 
 	_outcome_close_button = Button.new()
-	_outcome_close_button.text = "✕"
+	_outcome_close_button.text = "×"
 	_outcome_close_button.focus_mode = Control.FOCUS_NONE
 	_outcome_close_button.pressed.connect(hide_outcome_banner)
 	banner_hbox.add_child(_outcome_close_button)
@@ -130,7 +130,7 @@ func update_status(
 	zombie_count: int,
 	dead_count: int
 ) -> void:
-	var weather_icon: String = "🌙" if is_night else "☀"
+	var weather_icon: String = "夜晚" if is_night else "白天"
 	_time_label.text = "[%s %s]" % [time_text, weather_icon]
 	_counts_label.text = "人類: %d (武裝: %d) | 殭屍: %d | 死亡: %d" % [
 		total_humans,

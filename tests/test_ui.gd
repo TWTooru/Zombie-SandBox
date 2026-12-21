@@ -10,6 +10,15 @@ func run(runner: Node) -> bool:
 	runner.assert_true(theme != null, "dark theme builds cleanly")
 	runner.assert_true(theme.default_font != null, "embedded Traditional Chinese font loads into Theme")
 
+	var required_ui_sample := "白天夜晚暫停重開參數面板人口曲線圖事件日誌個體觀察卡武裝倖存者狂奔種重甲巨屍：（）「」【】、，。！？％＋－×÷0123456789AZaz"
+	var all_chars_present := true
+	for i: int in range(required_ui_sample.length()):
+		var cp: int = required_ui_sample.unicode_at(i)
+		if not theme.default_font.has_char(cp):
+			all_chars_present = false
+			break
+	runner.assert_true(all_chars_present, "embedded font covers representative Traditional Chinese and UI punctuation glyphs")
+
 	var chart := PopulationChart.new()
 	chart.record_sample(1.0, 249, 1)
 	chart.record_sample(10.0, 120, 130)

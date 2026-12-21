@@ -61,7 +61,7 @@ func _draw() -> void:
 	var font: Font = get_theme_font("font", "Label")
 	var font_size: int = maxi(get_theme_font_size("font_size", "Label") - 1, 10)
 	if font != null:
-		draw_string(font, Vector2(10.0, 18.0), "📈 人口曲線圖", HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, TEXT_COLOR)
+		draw_string(font, Vector2(10.0, 18.0), "人口曲線圖", HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, TEXT_COLOR)
 		draw_string(font, Vector2(rect.size.x - 92.0, 18.0), "人類", HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, HUMAN_COLOR)
 		draw_string(font, Vector2(rect.size.x - 48.0, 18.0), "殭屍", HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size, ZOMBIE_COLOR)
 

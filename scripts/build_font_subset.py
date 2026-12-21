@@ -14,7 +14,7 @@ from fontTools.ttLib import TTFont
 SOURCE_FONT = Path("C:/Windows/Fonts/msjh.ttc")
 FONT_INDEX = 0
 
-UI_SYMBOLS = "☀🌙⏸▶⏩🔄⚙📈📜•—–…：（）「」【】、，。！？％＋－×÷"
+UI_SYMBOLS = "•—–…：（）「」【】、，。！？％＋－×÷"
 
 EXPLICIT_TC_CHARS = (
     # Digits, time, units, general UI
@@ -40,30 +40,38 @@ EXPLICIT_TC_CHARS = (
 )
 
 
-def collect_project_chars(root: Path) -> set[int]:
-    chars: set[int] = set()
+def collect_project_chars(root: Path, source_cmap: dict[int, str]) -> tuple[set[int], set[int]]:
+    required: set[int] = set()
     # ASCII printable range U+0020..007E
     for cp in range(0x0020, 0x007F):
-        chars.add(cp)
+        required.add(cp)
 
     for ch in UI_SYMBOLS + EXPLICIT_TC_CHARS:
-        chars.add(ord(ch))
+        required.add(ord(ch))
 
-    for folder_name in ("modules", "docs"):
-        folder = root / folder_name
-        if not folder.exists():
-            continue
-        for file_path in folder.rglob("*"):
-            if not file_path.is_file():
+    modules_dir = root / "modules"
+    if modules_dir.exists():
+        for file_path in modules_dir.rglob("*"):
+            if not file_path.is_file() or file_path.suffix.lower() not in {".gd", ".tscn", ".txt"}:
                 continue
-            if file_path.suffix.lower() not in {".gd", ".md", ".tscn", ".txt"}:
+            text = file_path.read_text(encoding="utf-8", errors="ignore")
+            for ch in text:
+                if ord(ch) >= 0x0080:
+                    required.add(ord(ch))
+
+    requested: set[int] = set(required)
+    docs_dir = root / "docs"
+    if docs_dir.exists():
+        for file_path in docs_dir.rglob("*"):
+            if not file_path.is_file() or file_path.suffix.lower() not in {".md", ".txt"}:
                 continue
             text = file_path.read_text(encoding="utf-8", errors="ignore")
             for ch in text:
                 cp = ord(ch)
-                if cp >= 0x2000:
-                    chars.add(cp)
-    return chars
+                if cp >= 0x2000 and cp in source_cmap:
+                    requested.add(cp)
+
+    return required, requested
 
 
 def main() -> None:
@@ -74,9 +82,9 @@ def main() -> None:
     if not SOURCE_FONT.exists():
         raise FileNotFoundError(f"Source font not found: {SOURCE_FONT}")
 
-    unicodes = collect_project_chars(repo_root)
-
     font = TTFont(str(SOURCE_FONT), fontNumber=FONT_INDEX)
+    source_cmap = font.getBestCmap() or {}
+    required_unicodes, unicodes = collect_project_chars(repo_root, source_cmap)
     options = Options()
     options.layout_features = ["*"]
     options.glyph_names = False
@@ -91,8 +99,18 @@ def main() -> None:
     font.save(str(out_path))
     font.close()
 
+    verify_font = TTFont(str(out_path))
+    verify_cmap = verify_font.getBestCmap() or {}
+    missing_required = sorted(cp for cp in required_unicodes if cp not in verify_cmap)
+    missing_requested = sorted(cp for cp in unicodes if cp not in verify_cmap)
+    verify_font.close()
+    if missing_required or missing_requested:
+        missing = missing_required or missing_requested
+        missing_preview = ", ".join(f"{chr(cp)} (U+{cp:04X})" for cp in missing[:10])
+        raise RuntimeError(f"{len(missing)} requested codepoints missing from {out_path}: {missing_preview}")
+
     size_kb = out_path.stat().st_size / 1024.0
-    print(f"Generated {out_path} ({size_kb:.1f} KB, {len(unicodes)} requested codepoints)")
+    print(f"Generated {out_path} ({size_kb:.1f} KB, {len(unicodes)} requested codepoints, 0 missing)")
 
 
 if __name__ == "__main__":
