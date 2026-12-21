@@ -1,0 +1,187 @@
+extends RefCounted
+
+
+func run(runner: Node) -> bool:
+	var cfg := SimConfigNode.new()
+	var town := TownMap.new()
+	town.generate_town(20261221)
+	var grid := SpatialGrid.new(64.0)
+	var sound := SoundManager.new()
+	var sched := AIScheduler.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 99
+
+	# 1. Armed survivor shoots zombie -> emits gunshot -> zombie out of sight investigates gunshot
+	var shooter := Agent.new()
+	shooter.setup(1, AgentStats.Role.ARMED, rng)
+	shooter.stats.nerve = 0.95
+	shooter.stats.skill = 1.0
+	shooter.position = Vector2(400, 400)
+	var near_z := Agent.new()
+	near_z.setup(2, AgentStats.Role.ZOMBIE, rng)
+	near_z.position = Vector2(460, 400)
+	var far_z := Agent.new()
+	far_z.setup(3, AgentStats.Role.ZOMBIE, rng)
+	far_z.position = Vector2(620, 400) # 220px away: outside 72px sight, inside 320px gunshot!
+
+	for a: Agent in [shooter, near_z, far_z]:
+		grid.insert(a, a.position)
+		sched.register_agent(a)
+
+	var ctx := {
+		"town": town,
+		"grid": grid,
+		"sound": sound,
+		"config": cfg,
+		"is_night": false,
+		"rng": rng,
+		"active_mutation": AgentStats.Mutation.NORMAL,
+		"long_term_scale": 1.0,
+	}
+	for _i in range(6):
+		sched.step_simulation(0.2, 0.2 / 3600.0, ctx)
+
+	runner.assert_eq(shooter.stats.state_name, &"ENGAGE_COMBAT", "armed survivor engages nearby zombie")
+	runner.assert_true(shooter.stats.ammo < 24, "shooting consumes ammo when infinite_ammo is false")
+	runner.assert_eq(far_z.stats.state_name, &"INVESTIGATE_SOUND", "distant zombie investigates gunshot sound")
+
+	# 2. Review Focus #5: ammo == 0 flees without firing; infinite_ammo restores combat; armory reloads
+	sound.clear()
+	shooter.stats.ammo = 0
+	SurvivorFSM.decide(shooter, ctx)
+	runner.assert_eq(shooter.stats.state_name, &"FLEE_TO_SHELTER", "0-ammo armed survivor flees to shelter")
+	runner.assert_eq(sound.get_active_sounds().size(), 0, "0-ammo survivor emits no phantom gunshots")
+
+	cfg.infinite_ammo = true
+	shooter.attack_cooldown = 0.0
+	SurvivorFSM.decide(shooter, ctx)
+	runner.assert_eq(shooter.stats.state_name, &"ENGAGE_COMBAT", "infinite_ammo toggle immediately enables combat")
+	runner.assert_eq(shooter.stats.ammo, 0, "infinite_ammo never decrements ammo negative")
+
+	cfg.infinite_ammo = false
+	var armory: BuildingZone = town.get_buildings_by_type(BuildingZone.BuildingType.ARMORY)[0]
+	armory.enter(shooter)
+	shooter.current_building = armory
+	shooter.position = armory.random_interior_world_pos(rng)
+	grid.move(shooter, shooter.position)
+	sched.step_simulation(0.5, 1.0, ctx) # 1.0 sim hour inside unbroken armory
+	runner.assert_true(shooter.stats.ammo >= 2, "sheltering inside armory replenishes ammo")
+
+	# 3. Review Focus #3: Zombie drops target immediately once victim converts to ZOMBIE
+	var victim := Agent.new()
+	victim.setup(4, AgentStats.Role.CIVILIAN, rng)
+	victim.position = Vector2(470, 400)
+	grid.insert(victim, victim.position)
+	victim.stats.role = AgentStats.Role.ZOMBIE
+	ZombieFSM.decide(near_z, ctx)
+	runner.assert_true(near_z.stats.state_name != &"BITE_INFECT", "zombie does not bite already-converted zombie")
+
+	# 4. Review Focus #3: Freed agent in SpatialGrid or stale target does not crash FSMs
+	var ephemeral := Agent.new()
+	ephemeral.setup(5, AgentStats.Role.ZOMBIE, rng)
+	ephemeral.position = Vector2(armory.door_world_pos.x, armory.door_world_pos.y + 40.0)
+	grid.insert(ephemeral, ephemeral.position)
+	ephemeral.free()
+	var civ := Agent.new()
+	civ.setup(6, AgentStats.Role.CIVILIAN, rng)
+	civ.position = Vector2(armory.door_world_pos.x, armory.door_world_pos.y + 20.0)
+	grid.insert(civ, civ.position)
+	SurvivorFSM.decide(civ, ctx)
+	runner.assert_eq(civ.stats.state_name, &"IDLE_WANDER", "freed zombie is ignored safely by SurvivorFSM")
+
+	# 5. Civilian flees with scream when nerve < 0.45 and zombie is visible
+	sound.clear()
+	civ.stats.nerve = 0.25
+	var spot_z := Agent.new()
+	spot_z.setup(7, AgentStats.Role.ZOMBIE, rng)
+	spot_z.position = civ.position + Vector2(30.0, 0.0)
+	grid.insert(spot_z, spot_z.position)
+	SurvivorFSM.decide(civ, ctx)
+	runner.assert_eq(civ.stats.state_name, &"FLEE_TO_SHELTER", "panicked civilian flees visible zombie")
+	runner.assert_true(sound.get_active_sounds().size() >= 1, "low-nerve survivor emits scream on fleeing")
+
+	# 6. Zombie attacks unbroken door with sheltered occupant and breaches it
+	var house: BuildingZone = town.get_buildings_by_type(BuildingZone.BuildingType.HOUSE)[0]
+	var occupant := Agent.new()
+	occupant.setup(8, AgentStats.Role.CIVILIAN, rng)
+	house.enter(occupant)
+	occupant.current_building = house
+	occupant.stats.state_name = &"SHELTERED"
+	occupant.position = house.random_interior_world_pos(rng)
+	grid.insert(occupant, occupant.position)
+
+	var door_z := Agent.new()
+	door_z.setup(9, AgentStats.Role.ZOMBIE, rng)
+	door_z.stats.apply_mutation(AgentStats.Mutation.BRUTE, 1.0)
+	door_z.position = house.door_world_pos + Vector2(0.0, 14.0)
+	grid.insert(door_z, door_z.position)
+	door_z.attack_cooldown = 0.0
+	house.door_hp = 20.0
+	sound.clear()
+	ZombieFSM.decide(door_z, ctx)
+	runner.assert_eq(door_z.stats.state_name, &"ATTACK_DOOR", "zombie near occupied unbroken door attacks door")
+	runner.assert_true(house.is_breached(), "door breaches when zombie door damage exceeds remaining door_hp")
+
+	# Sheltered occupant evacuates once building is breached
+	SurvivorFSM.decide(occupant, ctx)
+	runner.assert_true(occupant.current_building == null, "occupant leaves breached building")
+	runner.assert_true(occupant.stats.state_name != &"SHELTERED", "occupant exits SHELTERED state after breach")
+
+	# 7. AIScheduler sub-steps movement <= 8.0 px and removes dead agents cleanly
+	var dead_z := Agent.new()
+	dead_z.setup(10, AgentStats.Role.ZOMBIE, rng)
+	dead_z.position = town.random_road_or_open_pos(rng)
+	grid.insert(dead_z, dead_z.position)
+	sched.register_agent(dead_z)
+	dead_z.apply_bite_or_damage(500.0, false, 0.0, rng)
+	var removed: Array[Agent] = sched.step_simulation(0.2, 0.2 / 3600.0, ctx)
+	runner.assert_true(dead_z in removed, "AIScheduler returns dead agent in removed array")
+	runner.assert_true(not (dead_z in grid.query_radius(dead_z.position, 64.0)), "dead agent removed from SpatialGrid")
+
+	# 8. Sub-stepped movement blocks zombie from tunneling through unbroken door on large dt
+	var intact_house: BuildingZone = town.get_buildings_by_type(BuildingZone.BuildingType.HOUSE)[1]
+	var runner_z := Agent.new()
+	runner_z.setup(11, AgentStats.Role.ZOMBIE, rng)
+	runner_z.stats.apply_mutation(AgentStats.Mutation.RUNNER, 1.0)
+	runner_z.position = intact_house.door_world_pos + Vector2(0.0, 20.0)
+	runner_z.stats.state_name = &"CHASE_PREY"
+	runner_z.path = PackedVector2Array([intact_house.random_interior_world_pos(rng)])
+	runner_z.path_index = 0
+	grid.insert(runner_z, runner_z.position)
+	sched.register_agent(runner_z)
+	sched.step_simulation(1.0, 1.0 / 3600.0, ctx) # ~44.8 px total movement (> 8.0 px)
+	runner.assert_true(not intact_house.world_rect.has_point(runner_z.position), "sub-stepping blocks zombie from tunneling into unbroken building")
+
+	# 9. Converting agent is NOT removed as dead, does not move, and converts after conversion_hours_left
+	var conv_civ := Agent.new()
+	conv_civ.setup(12, AgentStats.Role.CIVILIAN, rng)
+	conv_civ.position = town.random_road_or_open_pos(rng)
+	conv_civ.path = PackedVector2Array([conv_civ.position + Vector2(40.0, 0.0)])
+	conv_civ.path_index = 0
+	conv_civ.apply_bite_or_damage(150.0, true, 1.0, rng)
+	var start_conv_pos: Vector2 = conv_civ.position
+	grid.insert(conv_civ, conv_civ.position)
+	sched.register_agent(conv_civ)
+	var removed_conv: Array[Agent] = sched.step_simulation(0.2, 0.1, ctx)
+	runner.assert_true(not (conv_civ in removed_conv), "converting agent is not removed as dead")
+	runner.assert_eq(conv_civ.position, start_conv_pos, "converting agent does not move")
+	sched.step_simulation(0.2, 2.0, ctx)
+	runner.assert_eq(conv_civ.stats.role, AgentStats.Role.ZOMBIE, "converting agent becomes ZOMBIE after conversion duration")
+
+	# 10. Freed agent in AIScheduler is pruned cleanly without errors
+	var freed_a := Agent.new()
+	freed_a.setup(13, AgentStats.Role.CIVILIAN, rng)
+	freed_a.position = town.random_road_or_open_pos(rng)
+	grid.insert(freed_a, freed_a.position)
+	sched.register_agent(freed_a)
+	freed_a.free()
+	var removed_after_free: Array[Agent] = sched.step_simulation(0.2, 0.2 / 3600.0, ctx)
+	runner.assert_eq(removed_after_free.size(), 0, "freed agent pruned cleanly by AIScheduler")
+
+	# Cleanup
+	sched.clear()
+	grid.clear()
+	for n: Node in [shooter, near_z, far_z, victim, civ, spot_z, occupant, door_z, dead_z, runner_z, conv_civ, sound, town, cfg]:
+		if is_instance_valid(n):
+			n.free()
+	return true
