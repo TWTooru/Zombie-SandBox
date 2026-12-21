@@ -3,7 +3,7 @@ extends RefCounted
 
 func run(runner: Node) -> bool:
 	var cfg := SimConfigNode.new()
-	runner.assert_eq(cfg.initial_population, 250, "default population is 250")
+	runner.assert_eq(cfg.initial_population, 450, "default population is 450")
 	runner.assert_eq(cfg.initial_infected, 1, "default patient zero is 1")
 	runner.assert_eq(cfg.armed_ratio, 0.15, "default armed_ratio is 0.15")
 	runner.assert_eq(cfg.patient_zero_spawn, SimConfigNode.SpawnMode.HOSPITAL, "default patient_zero_spawn is HOSPITAL")
@@ -18,8 +18,8 @@ func run(runner: Node) -> bool:
 	runner.assert_eq(cfg.show_sound_waves, true, "default show_sound_waves is true")
 	runner.assert_eq(cfg.show_debug_overlay, true, "default show_debug_overlay is true")
 
-	cfg.initial_population = 999
-	cfg.initial_infected = 600
+	cfg.initial_population = 1500
+	cfg.initial_infected = 1200
 	cfg.armed_ratio = 0.9
 	cfg.infection_chance = -0.5
 	cfg.noise_multiplier = 9.0
@@ -29,8 +29,8 @@ func run(runner: Node) -> bool:
 	cfg.sim_speed = 25.0
 	cfg.patient_zero_spawn = 99
 	cfg.sanitize()
-	runner.assert_eq(cfg.initial_population, 500, "population clamped to 500")
-	runner.assert_eq(cfg.initial_infected, 500, "infected clamped to population")
+	runner.assert_eq(cfg.initial_population, 1000, "population clamped to 1000")
+	runner.assert_eq(cfg.initial_infected, 1000, "infected clamped to population")
 	runner.assert_eq(cfg.armed_ratio, 0.5, "armed_ratio clamped to 0.5")
 	runner.assert_eq(cfg.infection_chance, 0.0, "infection_chance clamped to 0.0")
 	runner.assert_eq(cfg.noise_multiplier, 5.0, "noise_multiplier clamped to 5.0")
@@ -39,6 +39,10 @@ func run(runner: Node) -> bool:
 	runner.assert_eq(cfg.evolution_rate, 0.1, "evolution_rate clamped to 0.1")
 	runner.assert_eq(cfg.sim_speed, 10.0, "sim_speed clamped to 10.0")
 	runner.assert_eq(cfg.patient_zero_spawn, SimConfigNode.SpawnMode.HOSPITAL, "invalid patient_zero_spawn clamped/reset to valid enum")
+
+	cfg.patient_zero_spawn = SimConfigNode.SpawnMode.TRANSIT_HUB
+	cfg.sanitize()
+	runner.assert_eq(cfg.patient_zero_spawn, SimConfigNode.SpawnMode.TRANSIT_HUB, "sanitize preserves TRANSIT_HUB spawn mode")
 
 	cfg.initial_population = 10
 	cfg.initial_infected = 0
@@ -58,7 +62,7 @@ func run(runner: Node) -> bool:
 	cfg.map_seed = 42
 	cfg.patient_zero_spawn = SimConfigNode.SpawnMode.RANDOM
 	cfg.reset_to_defaults()
-	runner.assert_eq(cfg.initial_population, 250, "reset restores population")
+	runner.assert_eq(cfg.initial_population, 450, "reset restores population")
 	runner.assert_eq(cfg.initial_infected, 1, "reset restores initial_infected")
 	runner.assert_eq(cfg.armed_ratio, 0.15, "reset restores armed_ratio")
 	runner.assert_eq(cfg.patient_zero_spawn, SimConfigNode.SpawnMode.HOSPITAL, "reset restores patient_zero_spawn")
