@@ -1,0 +1,541 @@
+class_name MainSimulation
+extends Node2D
+
+## Main simulation scene controller assembling world, sound, agents, AI, timeline, camera, and UI.
+
+const PICK_RADIUS_PX: float = 14.0
+const CHART_SAMPLE_INTERVAL_HOURS: int = 4
+
+var town_map: TownMap = null
+var spatial_grid: SpatialGrid = null
+var sound_manager: SoundManager = null
+var sound_wave_renderer: SoundWaveRenderer = null
+var ai_scheduler: AIScheduler = null
+var clock: SimulationClock = null
+var day_night_cycle: DayNightCycle = null
+var evolution_manager: EvolutionManager = null
+var camera: ObserverCamera = null
+var debug_overlay: DebugOverlay = null
+var agents: Array[Agent] = []
+var chart: PopulationChart = null
+var hud: TopBarHUD = null
+var param_drawer: ParamDrawer = null
+var inspector_and_log: InspectorAndLog = null
+var dead_count: int = 0
+
+var _agents_container: Node2D = null
+var _ui_layer: CanvasLayer = null
+var _ui_root: Control = null
+var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var _tileset_texture: Texture2D = null
+var _built: bool = false
+var _signals_connected: bool = false
+
+
+func _init() -> void:
+	_build_subtree()
+
+
+func _ready() -> void:
+	_connect_signals()
+	start_new_simulation()
+
+
+func _exit_tree() -> void:
+	_disconnect_signals()
+
+
+func _process(delta: float) -> void:
+	step_frame(delta)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+			var picked: Agent = pick_agent_at_world_pos(get_global_mouse_position())
+			var bus := _get_sim_events()
+			if bus != null:
+				bus.agent_selected.emit(picked)
+			var vp := get_viewport()
+			if vp != null:
+				vp.set_input_as_handled()
+
+
+func _build_subtree() -> void:
+	if _built:
+		return
+	_built = true
+
+	spatial_grid = SpatialGrid.new(64.0)
+	ai_scheduler = AIScheduler.new()
+	clock = SimulationClock.new()
+	evolution_manager = EvolutionManager.new()
+
+	town_map = TownMap.new()
+	town_map.name = "TownMap"
+	town_map.z_index = 0
+	add_child(town_map)
+
+	sound_manager = SoundManager.new()
+	sound_manager.name = "SoundManager"
+	add_child(sound_manager)
+
+	sound_wave_renderer = SoundWaveRenderer.new()
+	sound_wave_renderer.name = "SoundWaveRenderer"
+	sound_wave_renderer.z_index = 5
+	sound_wave_renderer.sound_manager = sound_manager
+	add_child(sound_wave_renderer)
+
+	_agents_container = Node2D.new()
+	_agents_container.name = "AgentsContainer"
+	_agents_container.z_index = 10
+	add_child(_agents_container)
+
+	debug_overlay = DebugOverlay.new()
+	debug_overlay.name = "DebugOverlay"
+	debug_overlay.town_map = town_map
+	add_child(debug_overlay)
+
+	day_night_cycle = DayNightCycle.new()
+	day_night_cycle.name = "DayNightCycle"
+	add_child(day_night_cycle)
+
+	var map_bounds := Rect2(
+		0.0,
+		0.0,
+		float(TownMap.MAP_WIDTH_TILES * TownMap.TILE_SIZE),
+		float(TownMap.MAP_HEIGHT_TILES * TownMap.TILE_SIZE)
+	)
+	camera = ObserverCamera.new()
+	camera.name = "ObserverCamera"
+	camera.world_bounds = map_bounds
+	camera.position = map_bounds.size * 0.5
+	camera.set_zoom_level(0.9)
+	add_child(camera)
+
+	_ui_layer = CanvasLayer.new()
+	_ui_layer.name = "UILayer"
+	_ui_layer.layer = 1
+	add_child(_ui_layer)
+
+	_ui_root = Control.new()
+	_ui_root.name = "UIRoot"
+	_ui_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_ui_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui_root.theme = UIThemeBuilder.build_dark_theme()
+	_ui_layer.add_child(_ui_root)
+
+	hud = TopBarHUD.new()
+	hud.name = "TopBarHUD"
+	hud.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	hud.offset_left = 8.0
+	hud.offset_top = 8.0
+	hud.offset_right = -8.0
+	hud.offset_bottom = 50.0
+	_ui_root.add_child(hud)
+
+	param_drawer = ParamDrawer.new()
+	param_drawer.name = "ParamDrawer"
+	param_drawer.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	param_drawer.offset_left = 8.0
+	param_drawer.offset_top = 56.0
+	_ui_root.add_child(param_drawer)
+
+	var right_sidebar := VBoxContainer.new()
+	right_sidebar.name = "RightSidebar"
+	right_sidebar.anchor_left = 1.0
+	right_sidebar.anchor_top = 0.0
+	right_sidebar.anchor_right = 1.0
+	right_sidebar.anchor_bottom = 1.0
+	right_sidebar.offset_left = -278.0
+	right_sidebar.offset_top = 56.0
+	right_sidebar.offset_right = -8.0
+	right_sidebar.offset_bottom = -8.0
+	right_sidebar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right_sidebar.add_theme_constant_override("separation", 8)
+	_ui_root.add_child(right_sidebar)
+
+	chart = PopulationChart.new()
+	chart.name = "PopulationChart"
+	right_sidebar.add_child(chart)
+
+	inspector_and_log = InspectorAndLog.new()
+	inspector_and_log.name = "InspectorAndLog"
+	inspector_and_log.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right_sidebar.add_child(inspector_and_log)
+
+
+## Resets all subsystems, regenerates the town, and spawns a fresh population from SimConfig.
+func start_new_simulation() -> void:
+	var cfg := _get_sim_config()
+	if cfg != null:
+		cfg.sanitize()
+	var seed_val: int = cfg.map_seed if cfg != null else SimConfigNode.DEFAULT_MAP_SEED
+	_rng.seed = seed_val
+
+	_clear_all_agents()
+	spatial_grid.clear()
+	ai_scheduler.clear()
+	sound_manager.clear()
+	clock.reset()
+	evolution_manager.reset()
+	dead_count = 0
+
+	chart.clear()
+	inspector_and_log.clear_log()
+	inspector_and_log.inspect_agent(null)
+	hud.hide_outcome_banner()
+	camera.clear_follow()
+	debug_overlay.selected_agent = null
+
+	if _tileset_texture == null:
+		_tileset_texture = PixelArtGenerator.create_town_tileset_texture()
+	town_map.generate_town(seed_val, _tileset_texture)
+	debug_overlay.town_map = town_map
+
+	var map_bounds := Rect2(
+		0.0,
+		0.0,
+		float(TownMap.MAP_WIDTH_TILES * TownMap.TILE_SIZE),
+		float(TownMap.MAP_HEIGHT_TILES * TownMap.TILE_SIZE)
+	)
+	camera.world_bounds = map_bounds
+
+	_spawn_initial_population(cfg)
+
+	var is_night: bool = DayNightCycle.is_night_hour(clock.current_hour)
+	debug_overlay.is_night = is_night
+	day_night_cycle.update_for_time(clock.current_hour, 0.0)
+	if cfg != null:
+		sound_wave_renderer.enabled = cfg.show_sound_waves
+		debug_overlay.show_overlay = cfg.show_debug_overlay
+	if param_drawer != null:
+		param_drawer.sync_from_config()
+
+	inspector_and_log.append_log("[Day 1 02:00] 爆發開始：出現零號病人！")
+	var counts: Dictionary = get_population_counts()
+	chart.record_sample(clock.get_day_float(), int(counts["humans"]), int(counts["zombies"]))
+	hud.update_status(
+		clock.get_formatted_time(),
+		is_night,
+		int(counts["humans"]),
+		int(counts["armed"]),
+		int(counts["zombies"]),
+		dead_count
+	)
+
+
+## Advances simulation clock, sound decay, AI scheduling, agent animations, and UI by real_delta seconds.
+func step_frame(real_delta: float) -> void:
+	var cfg := _get_sim_config()
+	var sim_speed: float = cfg.sim_speed if cfg != null else 1.0
+	if cfg != null:
+		sound_wave_renderer.enabled = cfg.show_sound_waves
+		debug_overlay.show_overlay = cfg.show_debug_overlay
+
+	var bus := _get_sim_events()
+	var sim_hours_delta: float = clock.advance(real_delta, sim_speed, bus)
+	var is_night: bool = DayNightCycle.is_night_hour(clock.current_hour)
+
+	if sim_hours_delta > 0.0:
+		var sim_seconds_delta: float = maxf(real_delta, 0.0) * maxf(sim_speed, 0.0)
+		sound_manager.tick(sim_seconds_delta)
+		debug_overlay.is_night = is_night
+		day_night_cycle.update_for_time(clock.current_hour, clock.accum_hours)
+
+		var ctx: Dictionary = {
+			"town": town_map,
+			"grid": spatial_grid,
+			"sound": sound_manager,
+			"config": cfg,
+			"is_night": is_night,
+			"rng": _rng,
+			"active_mutation": evolution_manager.pick_mutation_for_new_zombie(_rng),
+			"long_term_scale": evolution_manager.long_term_scale,
+		}
+		var dead_agents: Array[Agent] = ai_scheduler.step_simulation(sim_seconds_delta, sim_hours_delta, ctx)
+		for dead_agent: Agent in dead_agents:
+			dead_count += 1
+			agents.erase(dead_agent)
+			if is_instance_valid(dead_agent):
+				if dead_agent.get_parent() == _agents_container:
+					_agents_container.remove_child(dead_agent)
+				dead_agent.queue_free()
+
+	var is_sim_running: bool = sim_speed > 0.0 and not clock.ended
+	_update_agent_visuals(real_delta, is_sim_running)
+
+	var counts: Dictionary = get_population_counts()
+	if not clock.ended:
+		var outcome: StringName = clock.check_end_condition(
+			int(counts["humans"]),
+			int(counts["zombies"]),
+			int(counts["converting"]),
+			bus
+		)
+		if outcome != &"":
+			var summary := ""
+			if outcome == &"zombies_win":
+				summary = "第 %d 天全鎮淪陷！所有人類皆已陣亡或轉化（累積死亡 %d）" % [clock.current_day, dead_count]
+			else:
+				summary = "第 %d 天疫情肅清！剩餘 %d 名倖存者守住城鎮（累積死亡 %d）" % [clock.current_day, int(counts["humans"]), dead_count]
+			hud.show_outcome_banner(summary)
+			inspector_and_log.append_log("[%s] %s" % [clock.get_formatted_time(), summary])
+
+	hud.update_status(
+		clock.get_formatted_time(),
+		is_night,
+		int(counts["humans"]),
+		int(counts["armed"]),
+		int(counts["zombies"]),
+		dead_count
+	)
+	inspector_and_log.refresh_inspected_agent()
+
+
+## Returns live faction counts: humans, armed, zombies, dead, and converting.
+func get_population_counts() -> Dictionary:
+	var humans: int = 0
+	var armed: int = 0
+	var zombies: int = 0
+	var converting: int = 0
+
+	for agent: Agent in agents:
+		if not is_instance_valid(agent) or agent.is_queued_for_deletion() or agent.stats == null:
+			continue
+		if agent.stats.role == AgentStats.Role.ZOMBIE:
+			if agent.stats.hp > 0.0:
+				zombies += 1
+		elif agent.stats.is_converting:
+			converting += 1
+		elif agent.stats.hp > 0.0:
+			humans += 1
+			if agent.stats.role == AgentStats.Role.ARMED:
+				armed += 1
+
+	return {
+		"humans": humans,
+		"armed": armed,
+		"zombies": zombies,
+		"dead": dead_count,
+		"converting": converting,
+	}
+
+
+## Returns the nearest living/converting Agent within click pick radius of world_pos, or null.
+func pick_agent_at_world_pos(world_pos: Vector2) -> Agent:
+	if spatial_grid == null:
+		return null
+	var candidates: Array[Node2D] = spatial_grid.query_radius(world_pos, PICK_RADIUS_PX, -1)
+	var best: Agent = null
+	var best_dist_sq: float = PICK_RADIUS_PX * PICK_RADIUS_PX
+	for node: Node2D in candidates:
+		if node == null or not is_instance_valid(node) or node.is_queued_for_deletion() or not (node is Agent):
+			continue
+		var a := node as Agent
+		if a.stats == null or (a.stats.hp <= 0.0 and not a.stats.is_converting):
+			continue
+		var d_sq: float = a.position.distance_squared_to(world_pos)
+		if d_sq <= best_dist_sq:
+			best_dist_sq = d_sq
+			best = a
+	return best
+
+
+func _clear_all_agents() -> void:
+	for agent: Agent in agents:
+		if is_instance_valid(agent):
+			if agent.current_building != null and is_instance_valid(agent.current_building) and agent.current_building is BuildingZone:
+				(agent.current_building as BuildingZone).leave(agent)
+			agent.current_building = null
+			if agent.get_parent() == _agents_container:
+				_agents_container.remove_child(agent)
+			agent.queue_free()
+	agents.clear()
+
+
+func _spawn_initial_population(cfg: SimConfigNode) -> void:
+	var total_pop: int = cfg.initial_population if cfg != null else SimConfigNode.DEFAULT_INITIAL_POPULATION
+	var infected_count: int = mini(cfg.initial_infected if cfg != null else SimConfigNode.DEFAULT_INITIAL_INFECTED, total_pop)
+	var spawn_mode: int = cfg.patient_zero_spawn if cfg != null else SimConfigNode.DEFAULT_PATIENT_ZERO_SPAWN
+	var armed_ratio: float = cfg.armed_ratio if cfg != null else SimConfigNode.DEFAULT_ARMED_RATIO
+
+	var survivor_count: int = maxi(0, total_pop - infected_count)
+	var armed_count: int = clampi(roundi(float(survivor_count) * armed_ratio), 0, survivor_count)
+	var civilian_count: int = survivor_count - armed_count
+
+	var hospitals: Array[BuildingZone] = town_map.get_buildings_by_type(BuildingZone.BuildingType.HOSPITAL)
+	var armories: Array[BuildingZone] = town_map.get_buildings_by_type(BuildingZone.BuildingType.ARMORY)
+	var houses: Array[BuildingZone] = town_map.get_buildings_by_type(BuildingZone.BuildingType.HOUSE)
+
+	var next_id: int = 1
+	var bus := _get_sim_events()
+
+	for i: int in range(infected_count):
+		var spawn_pos: Vector2
+		if spawn_mode == SimConfigNode.SpawnMode.HOSPITAL and not hospitals.is_empty():
+			var hospital: BuildingZone = hospitals[i % hospitals.size()]
+			spawn_pos = hospital.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
+		else:
+			spawn_pos = town_map.random_road_or_open_pos(_rng)
+		_spawn_single_agent(next_id, AgentStats.Role.ZOMBIE, spawn_pos, bus)
+		next_id += 1
+
+	for i: int in range(armed_count):
+		var spawn_pos: Vector2
+		if not armories.is_empty() and _rng.randf() < 0.6:
+			var armory: BuildingZone = armories[i % armories.size()]
+			if i % 2 == 0:
+				spawn_pos = armory.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
+			else:
+				var street_pos: Vector2 = armory.door_world_pos + Vector2(_rng.randf_range(-24.0, 24.0), float(TownMap.TILE_SIZE))
+				spawn_pos = town_map.nav_grid.clamp_to_walkable(street_pos, armory.door_world_pos + Vector2(0.0, float(TownMap.TILE_SIZE)), false)
+		elif not houses.is_empty() and _rng.randf() < 0.5:
+			var house: BuildingZone = houses[_rng.randi_range(0, houses.size() - 1)]
+			spawn_pos = house.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
+		else:
+			spawn_pos = town_map.random_road_or_open_pos(_rng)
+			if not hospitals.is_empty() and hospitals[0].world_rect.grow(96.0).has_point(spawn_pos):
+				spawn_pos = town_map.random_road_or_open_pos(_rng)
+		_spawn_single_agent(next_id, AgentStats.Role.ARMED, spawn_pos, bus)
+		next_id += 1
+
+	for i: int in range(civilian_count):
+		var roll: float = _rng.randf()
+		var spawn_pos: Vector2
+		if roll < 0.30 and not hospitals.is_empty():
+			var h: BuildingZone = hospitals[i % hospitals.size()]
+			spawn_pos = h.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
+		elif roll < 0.65 and not houses.is_empty():
+			var house: BuildingZone = houses[_rng.randi_range(0, houses.size() - 1)]
+			spawn_pos = house.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
+		else:
+			spawn_pos = town_map.random_road_or_open_pos(_rng)
+		_spawn_single_agent(next_id, AgentStats.Role.CIVILIAN, spawn_pos, bus)
+		next_id += 1
+
+
+func _spawn_single_agent(agent_id: int, role: int, world_pos: Vector2, bus: SimEventsBus) -> Agent:
+	var agent := Agent.new()
+	agent.setup(agent_id, role, _rng)
+	agent.position = world_pos
+	_agents_container.add_child(agent)
+	agents.append(agent)
+	spatial_grid.insert(agent, world_pos)
+	ai_scheduler.register_agent(agent)
+	if bus != null:
+		bus.agent_spawned.emit(agent)
+	return agent
+
+
+func _update_agent_visuals(real_delta: float, is_sim_running: bool) -> void:
+	for agent: Agent in agents:
+		if not is_instance_valid(agent) or agent.is_queued_for_deletion():
+			continue
+		if agent.visual == null or agent.stats == null:
+			continue
+		var is_moving: bool = false
+		var facing_x: float = 0.0
+		if is_sim_running and not agent.stats.is_converting and agent.stats.hp > 0.0:
+			var stationary: bool = (
+				agent.stats.state_name == &"SHELTERED"
+				or agent.stats.state_name == &"BITE_INFECT"
+				or agent.stats.state_name == &"ATTACK_DOOR"
+			)
+			if not stationary and agent.path_index < agent.path.size():
+				is_moving = true
+				facing_x = agent.path[agent.path_index].x - agent.position.x
+		agent.visual.update_animation(real_delta, is_moving, facing_x, agent.stats.is_converting)
+
+
+func _connect_signals() -> void:
+	if _signals_connected:
+		return
+	var bus := _get_sim_events()
+	if bus == null:
+		return
+	_signals_connected = true
+	if not bus.hour_passed.is_connected(_on_hour_passed):
+		bus.hour_passed.connect(_on_hour_passed)
+	if not bus.day_passed.is_connected(_on_day_passed):
+		bus.day_passed.connect(_on_day_passed)
+	if not bus.building_breached.is_connected(_on_building_breached):
+		bus.building_breached.connect(_on_building_breached)
+	if not bus.evolution_triggered.is_connected(_on_evolution_triggered):
+		bus.evolution_triggered.connect(_on_evolution_triggered)
+	if not bus.simulation_reset_requested.is_connected(_on_simulation_reset_requested):
+		bus.simulation_reset_requested.connect(_on_simulation_reset_requested)
+
+
+func _disconnect_signals() -> void:
+	if not _signals_connected:
+		return
+	_signals_connected = false
+	var bus := _get_sim_events()
+	if bus == null:
+		return
+	if bus.hour_passed.is_connected(_on_hour_passed):
+		bus.hour_passed.disconnect(_on_hour_passed)
+	if bus.day_passed.is_connected(_on_day_passed):
+		bus.day_passed.disconnect(_on_day_passed)
+	if bus.building_breached.is_connected(_on_building_breached):
+		bus.building_breached.disconnect(_on_building_breached)
+	if bus.evolution_triggered.is_connected(_on_evolution_triggered):
+		bus.evolution_triggered.disconnect(_on_evolution_triggered)
+	if bus.simulation_reset_requested.is_connected(_on_simulation_reset_requested):
+		bus.simulation_reset_requested.disconnect(_on_simulation_reset_requested)
+
+
+func _on_hour_passed(day: int, hour: int) -> void:
+	day_night_cycle.update_for_time(hour, clock.accum_hours)
+	debug_overlay.is_night = DayNightCycle.is_night_hour(hour)
+	if (day * 24 + hour) % CHART_SAMPLE_INTERVAL_HOURS == 0:
+		var counts: Dictionary = get_population_counts()
+		chart.record_sample(clock.get_day_float(), int(counts["humans"]), int(counts["zombies"]))
+
+
+func _on_day_passed(day: int) -> void:
+	var living_zombies: Array[Agent] = []
+	for agent: Agent in agents:
+		if not is_instance_valid(agent) or agent.is_queued_for_deletion() or agent.stats == null or agent.stats.hp <= 0.0:
+			continue
+		if agent.stats.role == AgentStats.Role.ZOMBIE:
+			living_zombies.append(agent)
+		elif not agent.stats.is_converting:
+			agent.stats.days_survived += 1
+
+	var cfg := _get_sim_config()
+	var evo_rate: float = cfg.evolution_rate if cfg != null else 1.0
+	evolution_manager.on_day_passed(day, evo_rate, living_zombies, _rng, _get_sim_events())
+
+	if (day == 100 or day == 500 or day == 1000) and not clock.logged_milestones.has(day):
+		clock.logged_milestones[day] = true
+		var counts: Dictionary = get_population_counts()
+		inspector_and_log.append_log("[Day %d] 里程碑達成！存活人類 %d | 殭屍 %d" % [day, int(counts["humans"]), int(counts["zombies"])])
+
+
+func _on_building_breached(_building_id: int, building_name: String) -> void:
+	inspector_and_log.append_log("[%s] %s 大門被殭屍攻破！" % [clock.get_formatted_time(), building_name])
+
+
+func _on_evolution_triggered(tier: int, mutation_name: String, _description: String) -> void:
+	inspector_and_log.append_log("[%s] 殭屍進化階段 %d：%s" % [clock.get_formatted_time(), tier, mutation_name])
+
+
+func _on_simulation_reset_requested() -> void:
+	start_new_simulation()
+
+
+func _get_sim_config() -> SimConfigNode:
+	var main_loop: MainLoop = Engine.get_main_loop()
+	if main_loop is SceneTree:
+		return (main_loop as SceneTree).root.get_node_or_null(^"SimConfig") as SimConfigNode
+	return null
+
+
+func _get_sim_events() -> SimEventsBus:
+	var main_loop: MainLoop = Engine.get_main_loop()
+	if main_loop is SceneTree:
+		return (main_loop as SceneTree).root.get_node_or_null(^"SimEvents") as SimEventsBus
+	return null

@@ -7,8 +7,8 @@ const COMBAT_RANGE_PX: float = 140.0
 const KITE_DISTANCE_PX: float = 48.0
 const GROUP_COHESION_RADIUS_PX: float = 120.0
 const FLEE_FALLBACK_DISTANCE_PX: float = 96.0
-const FIRE_COOLDOWN_SEC: float = 0.75
-const BULLET_DAMAGE: float = 48.0
+const FIRE_COOLDOWN_SEC: float = 1.1
+const BULLET_DAMAGE: float = 26.0
 const PANIC_NERVE_THRESHOLD: float = 0.45
 const GROUP_TRUST_THRESHOLD: float = 0.6
 
@@ -52,6 +52,10 @@ static func decide(agent: Agent, ctx: Dictionary) -> void:
 			active_building = null
 
 	for z: Agent in visible_zombies:
+		if z.current_building != null and is_instance_valid(z.current_building) and z.current_building is BuildingZone:
+			var zb: BuildingZone = z.current_building as BuildingZone
+			if not zb.is_breached() and active_building != zb:
+				continue
 		var d_sq: float = agent.position.distance_squared_to(z.position)
 		if d_sq < nearest_dist_sq:
 			nearest_dist_sq = d_sq
