@@ -178,10 +178,72 @@ func run(runner: Node) -> bool:
 	var removed_after_free: Array[Agent] = sched.step_simulation(0.2, 0.2 / 3600.0, ctx)
 	runner.assert_eq(removed_after_free.size(), 0, "freed agent pruned cleanly by AIScheduler")
 
+	# 11. Sheltered civilian inside an unbroken building containing a living zombie evacuates safely
+	var compromised_house: BuildingZone = town.get_buildings_by_type(BuildingZone.BuildingType.HOUSE)[2]
+	var trapped_civ := Agent.new()
+	trapped_civ.setup(14, AgentStats.Role.CIVILIAN, rng)
+	compromised_house.enter(trapped_civ)
+	trapped_civ.current_building = compromised_house
+	trapped_civ.stats.state_name = &"SHELTERED"
+	trapped_civ.position = compromised_house.world_rect.get_center()
+	grid.insert(trapped_civ, trapped_civ.position)
+	sched.register_agent(trapped_civ)
+
+	var inside_z := Agent.new()
+	inside_z.setup(15, AgentStats.Role.ZOMBIE, rng)
+	inside_z.position = trapped_civ.position + Vector2(12.0, 0.0)
+	grid.insert(inside_z, inside_z.position)
+
+	SurvivorFSM.decide(trapped_civ, ctx)
+	runner.assert_true(trapped_civ.current_building != compromised_house, "civilian evacuates compromised unbroken shelter")
+	runner.assert_true(trapped_civ.stats.state_name != &"SHELTERED", "evacuating civilian does not immediately re-enter SHELTERED")
+	runner.assert_eq(trapped_civ.stats.state_name, &"FLEE_TO_SHELTER", "evacuating civilian enters FLEE_TO_SHELTER")
+	runner.assert_true(
+		not trapped_civ.path.is_empty() and not compromised_house.world_rect.has_point(trapped_civ.path[trapped_civ.path.size() - 1]),
+		"evacuating civilian paths out of compromised shelter toward another shelter"
+	)
+
+	for _i in range(6):
+		sched.step_simulation(0.2, 0.2 / 3600.0, ctx)
+	runner.assert_true(trapped_civ.current_building != compromised_house, "civilian does not re-enter compromised shelter during movement")
+
+	# 12. Fallback to fleeing outdoors away from threat when no safe shelter exists
+	var saved_door_hps: Dictionary = {}
+	for b: BuildingZone in town.buildings:
+		saved_door_hps[b] = b.door_hp
+		if b != compromised_house:
+			b.door_hp = 0.0
+	var solo_civ := Agent.new()
+	solo_civ.setup(16, AgentStats.Role.CIVILIAN, rng)
+	compromised_house.enter(solo_civ)
+	solo_civ.current_building = compromised_house
+	solo_civ.stats.state_name = &"SHELTERED"
+	solo_civ.position = compromised_house.world_rect.get_center()
+	grid.insert(solo_civ, solo_civ.position)
+	SurvivorFSM.decide(solo_civ, ctx)
+	runner.assert_true(solo_civ.current_building == null, "civilian evacuates compromised shelter even when no other shelter exists")
+	runner.assert_eq(solo_civ.stats.state_name, &"FLEE_TO_SHELTER", "civilian uses FLEE_TO_SHELTER outdoor fallback")
+	runner.assert_true(not solo_civ.path.is_empty(), "outdoor fallback assigns a flee path out of compromised building")
+
+	# Outdoor survivor with no safe shelter flees away from visible threat
+	solo_civ.position = compromised_house.door_world_pos + Vector2(0.0, float(TownMap.TILE_SIZE) * 2.0)
+	grid.move(solo_civ, solo_civ.position)
+	inside_z.position = compromised_house.door_world_pos + Vector2(0.0, float(TownMap.TILE_SIZE))
+	grid.move(inside_z, inside_z.position)
+	solo_civ.path = PackedVector2Array()
+	SurvivorFSM.decide(solo_civ, ctx)
+	runner.assert_true(not solo_civ.path.is_empty(), "outdoor fallback sets flee-away path when threatened outside")
+	runner.assert_true(
+		solo_civ.path[solo_civ.path.size() - 1].distance_to(inside_z.position) > solo_civ.position.distance_to(inside_z.position),
+		"outdoor fallback flees away from nearest threat"
+	)
+	for b: BuildingZone in saved_door_hps.keys():
+		b.door_hp = float(saved_door_hps[b])
+
 	# Cleanup
 	sched.clear()
 	grid.clear()
-	for n: Node in [shooter, near_z, far_z, victim, civ, spot_z, occupant, door_z, dead_z, runner_z, conv_civ, sound, town, cfg]:
+	for n: Node in [shooter, near_z, far_z, victim, civ, spot_z, occupant, door_z, dead_z, runner_z, conv_civ, trapped_civ, inside_z, solo_civ, sound, town, cfg]:
 		if is_instance_valid(n):
 			n.free()
 	return true

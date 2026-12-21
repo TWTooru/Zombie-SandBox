@@ -6,6 +6,7 @@ extends RefCounted
 const COMBAT_RANGE_PX: float = 140.0
 const KITE_DISTANCE_PX: float = 48.0
 const GROUP_COHESION_RADIUS_PX: float = 120.0
+const FLEE_FALLBACK_DISTANCE_PX: float = 96.0
 const FIRE_COOLDOWN_SEC: float = 0.75
 const BULLET_DAMAGE: float = 48.0
 const PANIC_NERVE_THRESHOLD: float = 0.45
@@ -33,6 +34,7 @@ static func decide(agent: Agent, ctx: Dictionary) -> void:
 	var acc_mult: float = cfg.weapon_accuracy_multiplier if cfg != null else 1.0
 
 	var sight_radius: float = agent.stats.get_sight_radius(is_night)
+	var visible_zombies: Array[Agent] = _query_visible_zombies(agent.position, sight_radius, grid)
 	var nearest_zombie: Agent = null
 	var nearest_dist_sq: float = INF
 	var zombies_within_48: int = 0
@@ -49,27 +51,26 @@ static func decide(agent: Agent, ctx: Dictionary) -> void:
 			agent.path_index = 0
 			active_building = null
 
-	if grid != null:
-		var candidates: Array[Node2D] = grid.query_radius(agent.position, sight_radius, AgentStats.Role.ZOMBIE)
-		for node: Node2D in candidates:
-			if not _is_living_zombie(node):
-				continue
-			var z: Agent = node as Agent
-			var d_sq: float = agent.position.distance_squared_to(z.position)
-			if d_sq < nearest_dist_sq:
-				nearest_dist_sq = d_sq
-				nearest_zombie = z
-			if d_sq <= KITE_DISTANCE_PX * KITE_DISTANCE_PX:
-				zombies_within_48 += 1
-			if d_sq <= COMBAT_RANGE_PX * COMBAT_RANGE_PX:
-				zombies_within_140 += 1
-			if active_building != null and (z.current_building == active_building or active_building.world_rect.has_point(z.position)):
-				zombie_inside_shelter = true
+	for z: Agent in visible_zombies:
+		var d_sq: float = agent.position.distance_squared_to(z.position)
+		if d_sq < nearest_dist_sq:
+			nearest_dist_sq = d_sq
+			nearest_zombie = z
+		if d_sq <= KITE_DISTANCE_PX * KITE_DISTANCE_PX:
+			zombies_within_48 += 1
+		if d_sq <= COMBAT_RANGE_PX * COMBAT_RANGE_PX:
+			zombies_within_140 += 1
+		if active_building != null and (z.current_building == active_building or active_building.world_rect.has_point(z.position)):
+			zombie_inside_shelter = true
 
+	var evacuated_building: BuildingZone = null
 	if active_building != null:
 		if zombie_inside_shelter:
 			active_building.leave(agent)
 			agent.current_building = null
+			agent.path = PackedVector2Array()
+			agent.path_index = 0
+			evacuated_building = active_building
 			active_building = null
 		else:
 			var reloading_in_armory: bool = (
@@ -102,17 +103,76 @@ static func decide(agent: Agent, ctx: Dictionary) -> void:
 		if can_engage:
 			_engage_combat(agent, nearest_zombie, nearest_dist_sq, town, sound, rng, infinite_ammo, noise_mult, acc_mult, is_night)
 			return
-		_flee_to_shelter(agent, town, sound, rng, noise_mult)
+		_flee_to_shelter(agent, town, sound, rng, noise_mult, nearest_zombie, visible_zombies, evacuated_building)
 		return
 
 	# No visible zombie threat
 	if is_night and agent.stats.state_name == &"FLEE_TO_SHELTER":
-		_flee_to_shelter(agent, town, sound, rng, noise_mult)
+		_flee_to_shelter(agent, town, sound, rng, noise_mult, null, visible_zombies, evacuated_building)
 		return
 
 	agent.stats.state_name = &"IDLE_WANDER"
 	if agent.path.is_empty() or agent.path_index >= agent.path.size():
 		_pick_wander_path(agent, town, grid, rng)
+
+
+## Returns the nearest enterable BuildingZone without any visible living zombie inside, or null if none exists.
+static func find_safe_shelter(
+	agent: Agent,
+	town: TownMap,
+	grid: SpatialGrid,
+	is_night: bool,
+	excluded_building: BuildingZone = null
+) -> BuildingZone:
+	if agent == null or not is_instance_valid(agent) or agent.stats == null or town == null:
+		return null
+	var sight_radius: float = agent.stats.get_sight_radius(is_night)
+	var visible_zombies: Array[Agent] = _query_visible_zombies(agent.position, sight_radius, grid)
+	return _find_safe_shelter_from_zombies(agent.position, town, visible_zombies, excluded_building)
+
+
+static func _query_visible_zombies(pos: Vector2, sight_radius: float, grid: SpatialGrid) -> Array[Agent]:
+	var result: Array[Agent] = []
+	if grid == null:
+		return result
+	var candidates: Array[Node2D] = grid.query_radius(pos, sight_radius, AgentStats.Role.ZOMBIE)
+	for node: Node2D in candidates:
+		if _is_living_zombie(node):
+			result.append(node as Agent)
+	return result
+
+
+static func _find_safe_shelter_from_zombies(
+	world_pos: Vector2,
+	town: TownMap,
+	visible_zombies: Array[Agent],
+	excluded_building: BuildingZone = null
+) -> BuildingZone:
+	if town == null:
+		return null
+	var best_enterable: BuildingZone = null
+	var best_dist_sq: float = INF
+	for b: BuildingZone in town.buildings:
+		if b == null or b == excluded_building:
+			continue
+		if not b.can_enter():
+			continue
+		if _building_contains_zombie(b, visible_zombies):
+			continue
+		var d_sq: float = b.door_world_pos.distance_squared_to(world_pos)
+		if d_sq < best_dist_sq:
+			best_dist_sq = d_sq
+			best_enterable = b
+	return best_enterable
+
+
+static func _building_contains_zombie(building: BuildingZone, visible_zombies: Array[Agent]) -> bool:
+	for z: Agent in visible_zombies:
+		if not _is_living_zombie(z):
+			continue
+		if z.current_building == building or building.world_rect.has_point(z.position):
+			return true
+	return false
 
 
 static func _is_living_zombie(node: Node2D) -> bool:
@@ -140,7 +200,7 @@ static func _engage_combat(
 		return
 	var has_usable_ammo: bool = agent.stats.ammo > 0 or infinite_ammo
 	if not has_usable_ammo:
-		_flee_to_shelter(agent, town, sound, rng, noise_mult)
+		_flee_to_shelter(agent, town, sound, rng, noise_mult, target, [target] as Array[Agent], null)
 		return
 
 	agent.stats.state_name = &"ENGAGE_COMBAT"
@@ -183,7 +243,10 @@ static func _flee_to_shelter(
 	town: TownMap,
 	sound: SoundManager,
 	rng: RandomNumberGenerator,
-	noise_mult: float
+	noise_mult: float,
+	nearest_zombie: Agent = null,
+	visible_zombies: Array[Agent] = [],
+	excluded_building: BuildingZone = null
 ) -> void:
 	var prev_state: StringName = agent.stats.state_name
 	agent.stats.state_name = &"FLEE_TO_SHELTER"
@@ -193,8 +256,9 @@ static func _flee_to_shelter(
 	if town == null:
 		return
 
-	var shelter: BuildingZone = town.get_nearest_shelter(agent.position)
+	var shelter: BuildingZone = _find_safe_shelter_from_zombies(agent.position, town, visible_zombies, excluded_building)
 	if shelter == null:
+		_flee_outdoors_away_from_threat(agent, town, nearest_zombie, excluded_building, rng)
 		return
 
 	var past_door: bool = (
@@ -225,6 +289,65 @@ static func _flee_to_shelter(
 			computed = PackedVector2Array([shelter.door_world_pos, interior_pos])
 		agent.path = computed
 		agent.path_index = 0
+
+
+static func _flee_outdoors_away_from_threat(
+	agent: Agent,
+	town: TownMap,
+	nearest_zombie: Agent,
+	excluded_building: BuildingZone,
+	rng: RandomNumberGenerator
+) -> void:
+	if town == null:
+		return
+
+	# If still inside any building (e.g. just-evacuated shelter), exit to the street outside its door first.
+	var inside_building: BuildingZone = null
+	if excluded_building != null and excluded_building.world_rect.has_point(agent.position):
+		inside_building = excluded_building
+	else:
+		for b: BuildingZone in town.buildings:
+			if b != null and b.world_rect.has_point(agent.position):
+				inside_building = b
+				break
+
+	if inside_building != null:
+		var exit_pos: Vector2 = town.nav_grid.tile_to_world(inside_building.door_tile + Vector2i(0, 1))
+		var exit_path: PackedVector2Array = town.nav_grid.find_world_path(agent.position, exit_pos, false)
+		if exit_path.is_empty():
+			exit_path = PackedVector2Array([inside_building.door_world_pos, exit_pos])
+		agent.path = exit_path
+		agent.path_index = 0
+		return
+
+	if nearest_zombie != null and is_instance_valid(nearest_zombie):
+		var away: Vector2 = agent.position - nearest_zombie.position
+		var base_dir: Vector2 = away.normalized() if away.length_squared() > 0.001 else Vector2.RIGHT
+		var candidate_dirs: Array[Vector2] = [
+			base_dir,
+			base_dir.rotated(PI * 0.5),
+			base_dir.rotated(-PI * 0.5),
+			-base_dir,
+		]
+		for dir: Vector2 in candidate_dirs:
+			var dest: Vector2 = town.nav_grid.clamp_to_walkable(
+				agent.position + dir * FLEE_FALLBACK_DISTANCE_PX,
+				agent.position,
+				false
+			)
+			if dest.distance_squared_to(agent.position) > 4.0:
+				var computed: PackedVector2Array = town.nav_grid.find_world_path(agent.position, dest, false)
+				agent.path = computed if not computed.is_empty() else PackedVector2Array([dest])
+				agent.path_index = 0
+				return
+
+	if agent.path.is_empty() or agent.path_index >= agent.path.size():
+		var r: RandomNumberGenerator = rng if rng != null else RandomNumberGenerator.new()
+		var open_dest: Vector2 = town.random_road_or_open_pos(r)
+		var open_path: PackedVector2Array = town.nav_grid.find_world_path(agent.position, open_dest, false)
+		if not open_path.is_empty():
+			agent.path = open_path
+			agent.path_index = 0
 
 
 static func _pick_wander_path(
