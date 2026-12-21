@@ -1,0 +1,113 @@
+class_name Agent
+extends Node2D
+
+## Simulation agent entity combining AgentStats, AgentVisual, pathing state, and damage/conversion lifecycle.
+
+const DEFAULT_CONVERSION_HOURS: float = 1.5
+
+var stats: AgentStats = AgentStats.new()
+var visual: AgentVisual = null
+var path: PackedVector2Array = PackedVector2Array()
+var path_index: int = 0
+var current_building: RefCounted = null
+var attack_cooldown: float = 0.0
+var reload_accum: float = 0.0
+
+
+func _init() -> void:
+	stats = AgentStats.new()
+	visual = AgentVisual.new()
+	visual.name = "Visual"
+	add_child(visual)
+
+
+## Initializes agent stats and refreshes pixel-art visual appearance.
+func setup(id: int, initial_role: int, rng: RandomNumberGenerator) -> void:
+	stats.roll_from_rng(id, initial_role, rng)
+	path = PackedVector2Array()
+	path_index = 0
+	current_building = null
+	attack_cooldown = 0.0
+	reload_accum = 0.0
+	if visual != null:
+		visual.refresh_appearance(stats)
+
+
+## Applies damage and optional zombie infection roll; returns &"alive", &"converting", or &"dead".
+func apply_bite_or_damage(damage: float, from_zombie: bool, infection_chance: float, rng: RandomNumberGenerator) -> StringName:
+	if stats.is_converting:
+		return &"converting"
+
+	stats.hp = maxf(stats.hp - maxf(damage, 0.0), 0.0)
+	if visual != null:
+		visual.flash_hit()
+
+	if from_zombie and stats.role != AgentStats.Role.ZOMBIE and not stats.is_infected:
+		var roll: float = rng.randf() if rng != null else 0.0
+		if roll < clampf(infection_chance, 0.0, 1.0):
+			stats.is_infected = true
+			stats.conversion_hours_left = DEFAULT_CONVERSION_HOURS
+			_emit_agent_infected()
+
+	if stats.hp <= 0.0:
+		if stats.role == AgentStats.Role.ZOMBIE:
+			_emit_agent_died(&"killed")
+			return &"dead"
+		if stats.is_infected:
+			stats.is_converting = true
+			if stats.conversion_hours_left <= 0.0:
+				stats.conversion_hours_left = DEFAULT_CONVERSION_HOURS
+			stats.state_name = &"CONVERTING"
+			return &"converting"
+		_emit_agent_died(&"killed")
+		return &"dead"
+
+	return &"alive"
+
+
+## Advances infection/conversion timer by sim_hours_delta; returns true when agent turns into a zombie.
+func tick_conversion(sim_hours_delta: float, spawn_mutation: int, long_term_scale: float) -> bool:
+	if stats.role == AgentStats.Role.ZOMBIE:
+		return false
+	if not stats.is_infected and not stats.is_converting:
+		return false
+
+	stats.conversion_hours_left -= maxf(sim_hours_delta, 0.0)
+	if stats.conversion_hours_left <= 0.0:
+		stats.role = AgentStats.Role.ZOMBIE
+		stats.is_infected = false
+		stats.is_converting = false
+		stats.conversion_hours_left = 0.0
+		stats.ammo = 0
+		stats.apply_mutation(spawn_mutation, long_term_scale)
+		stats.state_name = &"IDLE_WANDER"
+		if visual != null:
+			visual.refresh_appearance(stats)
+		_emit_agent_converted(spawn_mutation)
+		return true
+	return false
+
+
+func _get_sim_events() -> SimEventsBus:
+	var main_loop: MainLoop = Engine.get_main_loop()
+	if main_loop is SceneTree:
+		return (main_loop as SceneTree).root.get_node_or_null(^"SimEvents") as SimEventsBus
+	return null
+
+
+func _emit_agent_infected() -> void:
+	var bus := _get_sim_events()
+	if bus != null:
+		bus.agent_infected.emit(self)
+
+
+func _emit_agent_died(cause: StringName) -> void:
+	var bus := _get_sim_events()
+	if bus != null:
+		bus.agent_died.emit(self, cause)
+
+
+func _emit_agent_converted(new_mutation: int) -> void:
+	var bus := _get_sim_events()
+	if bus != null:
+		bus.agent_converted.emit(self, new_mutation)
