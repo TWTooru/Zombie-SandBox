@@ -10,7 +10,7 @@ func run(runner: Node) -> bool:
 	runner.assert_true(theme != null, "dark theme builds cleanly")
 	runner.assert_true(theme.default_font != null, "embedded Traditional Chinese font loads into Theme")
 
-	var required_ui_sample := "白天夜晚暫停重開參數面板人口曲線圖事件日誌個體觀察卡武裝倖存者狂奔種重甲巨屍：（）「」【】、，。！？％＋－×÷0123456789AZaz"
+	var required_ui_sample := "白天夜晚暫停重開參數面板人口曲線圖事件日誌個體觀察卡武裝倖存者狂奔種重甲巨屍累積死亡剩餘：（）「」【】、，。！？％＋－×÷0123456789AZaz"
 	var all_chars_present := true
 	for i: int in range(required_ui_sample.length()):
 		var cp: int = required_ui_sample.unicode_at(i)
@@ -91,6 +91,16 @@ func run(runner: Node) -> bool:
 	SimConfig.reset_to_defaults()
 	drawer.sync_from_config()
 	runner.assert_eq(int(drawer._pop_slider.value), SimConfigNode.DEFAULT_INITIAL_POPULATION, "ParamDrawer syncs back from SimConfig")
+
+	# Restore defaults button resets sim_speed and emits SimEvents.speed_changed(1.0)
+	SimConfig.sim_speed = 5.0
+	var restore_speed_events: Array[float] = []
+	var restore_speed_cb := func(mult: float) -> void: restore_speed_events.append(mult)
+	SimEvents.speed_changed.connect(restore_speed_cb)
+	drawer._on_restore_defaults_pressed()
+	SimEvents.speed_changed.disconnect(restore_speed_cb)
+	runner.assert_eq(SimConfig.sim_speed, 1.0, "ParamDrawer restore defaults resets sim_speed to 1.0")
+	runner.assert_eq(restore_speed_events, [1.0], "ParamDrawer restore defaults emits speed_changed(1.0)")
 
 	# Verify InspectorAndLog and freed-agent safety
 	var panel := InspectorAndLog.new()

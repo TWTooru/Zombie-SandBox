@@ -10,14 +10,15 @@ const DOOR_BAR_OFFSET: Vector2 = Vector2(-10.0, -12.0)
 
 var selected_agent: Node2D = null:
 	set(value):
-		if value != null and not is_instance_valid(value):
-			selected_agent = null
-		else:
-			selected_agent = value
+		var normalized: Node2D = value if (value != null and is_instance_valid(value)) else null
+		if selected_agent == normalized:
+			return
+		selected_agent = normalized
 		queue_redraw()
 
 var town_map: TownMap = null
 var is_night: bool = false
+var _had_damaged_doors: bool = false
 var show_overlay: bool = true:
 	set(value):
 		if show_overlay != value:
@@ -39,7 +40,11 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	if selected_agent != null and not is_instance_valid(selected_agent):
 		selected_agent = null
-	if show_overlay:
+	if not show_overlay:
+		return
+	var has_damaged_doors: bool = not get_damaged_doors().is_empty()
+	if selected_agent != null or has_damaged_doors or _had_damaged_doors:
+		_had_damaged_doors = has_damaged_doors
 		queue_redraw()
 
 
@@ -74,7 +79,9 @@ func _draw_damaged_doors() -> void:
 
 
 func _draw_selected_agent() -> void:
-	if selected_agent == null or not is_instance_valid(selected_agent):
+	if selected_agent == null:
+		return
+	if not is_instance_valid(selected_agent):
 		selected_agent = null
 		return
 

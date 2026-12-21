@@ -49,9 +49,10 @@ def collect_project_chars(root: Path, source_cmap: dict[int, str]) -> tuple[set[
     for ch in UI_SYMBOLS + EXPLICIT_TC_CHARS:
         required.add(ord(ch))
 
-    modules_dir = root / "modules"
-    if modules_dir.exists():
-        for file_path in modules_dir.rglob("*"):
+    for source_dir in (root / "main", root / "modules"):
+        if not source_dir.exists():
+            continue
+        for file_path in source_dir.rglob("*"):
             if not file_path.is_file() or file_path.suffix.lower() not in {".gd", ".tscn", ".txt"}:
                 continue
             text = file_path.read_text(encoding="utf-8", errors="ignore")

@@ -12,17 +12,18 @@ func run(runner: Node) -> bool:
 	rng.seed = 99
 
 	# 1. Armed survivor shoots zombie -> emits gunshot -> zombie out of sight investigates gunshot
+	var road_y: float = town.nav_grid.tile_to_world(Vector2i(25, 28)).y
 	var shooter := Agent.new()
 	shooter.setup(1, AgentStats.Role.ARMED, rng)
 	shooter.stats.nerve = 0.95
 	shooter.stats.skill = 1.0
-	shooter.position = Vector2(400, 400)
+	shooter.position = Vector2(408.0, road_y)
 	var near_z := Agent.new()
 	near_z.setup(2, AgentStats.Role.ZOMBIE, rng)
-	near_z.position = Vector2(460, 400)
+	near_z.position = Vector2(468.0, road_y)
 	var far_z := Agent.new()
 	far_z.setup(3, AgentStats.Role.ZOMBIE, rng)
-	far_z.position = Vector2(620, 400) # 220px away: outside 72px sight, inside 320px gunshot!
+	far_z.position = Vector2(628.0, road_y) # 220px away: outside 72px sight, inside 320px gunshot!
 
 	for a: Agent in [shooter, near_z, far_z]:
 		grid.insert(a, a.position)
@@ -70,7 +71,7 @@ func run(runner: Node) -> bool:
 	# 3. Review Focus #3: Zombie drops target immediately once victim converts to ZOMBIE
 	var victim := Agent.new()
 	victim.setup(4, AgentStats.Role.CIVILIAN, rng)
-	victim.position = Vector2(470, 400)
+	victim.position = Vector2(478.0, road_y)
 	grid.insert(victim, victim.position)
 	victim.stats.role = AgentStats.Role.ZOMBIE
 	ZombieFSM.decide(near_z, ctx)
@@ -240,10 +241,41 @@ func run(runner: Node) -> bool:
 	for b: BuildingZone in saved_door_hps.keys():
 		b.door_hp = float(saved_door_hps[b])
 
+	# 13. Wall occlusion: outdoor armed survivor ignores zombie inside unbroken building;
+	#     indoor-converted zombie (current_building == null) chases/bites sheltered human in same room
+	var occ_house: BuildingZone = town.get_buildings_by_type(BuildingZone.BuildingType.HOUSE)[3]
+	var outdoor_armed := Agent.new()
+	outdoor_armed.setup(17, AgentStats.Role.ARMED, rng)
+	outdoor_armed.stats.nerve = 0.95
+	outdoor_armed.position = occ_house.door_world_pos + Vector2(0.0, float(TownMap.TILE_SIZE))
+	grid.insert(outdoor_armed, outdoor_armed.position)
+
+	var indoor_z := Agent.new()
+	indoor_z.setup(18, AgentStats.Role.ZOMBIE, rng)
+	indoor_z.position = occ_house.door_world_pos - Vector2(0.0, float(TownMap.TILE_SIZE))
+	grid.insert(indoor_z, indoor_z.position)
+
+	SurvivorFSM.decide(outdoor_armed, ctx)
+	runner.assert_true(outdoor_armed.stats.state_name != &"ENGAGE_COMBAT", "outdoor armed survivor does not shoot zombie behind unbroken wall")
+
+	var sheltered_human := Agent.new()
+	sheltered_human.setup(19, AgentStats.Role.CIVILIAN, rng)
+	occ_house.enter(sheltered_human)
+	sheltered_human.current_building = occ_house
+	sheltered_human.stats.state_name = &"SHELTERED"
+	sheltered_human.position = occ_house.world_rect.get_center()
+	grid.insert(sheltered_human, sheltered_human.position)
+
+	indoor_z.position = sheltered_human.position + Vector2(24.0, 0.0)
+	indoor_z.current_building = null
+	grid.move(indoor_z, indoor_z.position)
+	ZombieFSM.decide(indoor_z, ctx)
+	runner.assert_eq(indoor_z.stats.state_name, &"CHASE_PREY", "zombie converted inside unbroken building chases sheltered human in same room")
+
 	# Cleanup
 	sched.clear()
 	grid.clear()
-	for n: Node in [shooter, near_z, far_z, victim, civ, spot_z, occupant, door_z, dead_z, runner_z, conv_civ, trapped_civ, inside_z, solo_civ, sound, town, cfg]:
+	for n: Node in [shooter, near_z, far_z, victim, civ, spot_z, occupant, door_z, dead_z, runner_z, conv_civ, trapped_civ, inside_z, solo_civ, outdoor_armed, indoor_z, sheltered_human, sound, town, cfg]:
 		if is_instance_valid(n):
 			n.free()
 	return true

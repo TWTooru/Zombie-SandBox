@@ -46,7 +46,7 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
-	step_frame(delta)
+	step_frame(minf(delta, 0.1))
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -384,36 +384,58 @@ func _spawn_initial_population(cfg: SimConfigNode) -> void:
 
 	for i: int in range(armed_count):
 		var spawn_pos: Vector2
+		var spawn_building: BuildingZone = null
 		if not armories.is_empty() and _rng.randf() < 0.6:
 			var armory: BuildingZone = armories[i % armories.size()]
 			if i % 2 == 0:
 				spawn_pos = armory.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
+				spawn_building = armory
 			else:
 				var street_pos: Vector2 = armory.door_world_pos + Vector2(_rng.randf_range(-24.0, 24.0), float(TownMap.TILE_SIZE))
 				spawn_pos = town_map.nav_grid.clamp_to_walkable(street_pos, armory.door_world_pos + Vector2(0.0, float(TownMap.TILE_SIZE)), false)
 		elif not houses.is_empty() and _rng.randf() < 0.5:
 			var house: BuildingZone = houses[_rng.randi_range(0, houses.size() - 1)]
 			spawn_pos = house.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
+			spawn_building = house
 		else:
 			spawn_pos = town_map.random_road_or_open_pos(_rng)
 			if not hospitals.is_empty() and hospitals[0].world_rect.grow(96.0).has_point(spawn_pos):
 				spawn_pos = town_map.random_road_or_open_pos(_rng)
-		_spawn_single_agent(next_id, AgentStats.Role.ARMED, spawn_pos, bus)
+		var armed_agent := _spawn_single_agent(next_id, AgentStats.Role.ARMED, spawn_pos, bus)
+		_register_indoor_spawn(armed_agent, spawn_building)
 		next_id += 1
 
 	for i: int in range(civilian_count):
 		var roll: float = _rng.randf()
 		var spawn_pos: Vector2
+		var spawn_building: BuildingZone = null
 		if roll < 0.30 and not hospitals.is_empty():
 			var h: BuildingZone = hospitals[i % hospitals.size()]
 			spawn_pos = h.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
+			spawn_building = h
 		elif roll < 0.65 and not houses.is_empty():
 			var house: BuildingZone = houses[_rng.randi_range(0, houses.size() - 1)]
 			spawn_pos = house.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
+			spawn_building = house
 		else:
 			spawn_pos = town_map.random_road_or_open_pos(_rng)
-		_spawn_single_agent(next_id, AgentStats.Role.CIVILIAN, spawn_pos, bus)
+		var civ_agent := _spawn_single_agent(next_id, AgentStats.Role.CIVILIAN, spawn_pos, bus)
+		_register_indoor_spawn(civ_agent, spawn_building)
 		next_id += 1
+
+
+func _register_indoor_spawn(agent: Agent, building_hint: BuildingZone) -> void:
+	if agent == null or agent.stats == null or agent.stats.role == AgentStats.Role.ZOMBIE:
+		return
+	var building: BuildingZone = building_hint
+	if building == null and town_map != null:
+		for b: BuildingZone in town_map.buildings:
+			if b != null and b.world_rect.has_point(agent.position):
+				building = b
+				break
+	if building != null and building.world_rect.has_point(agent.position) and building.enter(agent):
+		agent.current_building = building
+		agent.stats.state_name = &"SHELTERED"
 
 
 func _spawn_single_agent(agent_id: int, role: int, world_pos: Vector2, bus: SimEventsBus) -> Agent:

@@ -92,9 +92,11 @@ func step_simulation(sim_seconds_delta: float, sim_hours_delta: float, ctx: Dict
 			agent.attack_cooldown = maxf(0.0, agent.attack_cooldown - dt_sec)
 
 		var converted: bool = agent.tick_conversion(dt_hours, active_mutation, long_term_scale)
-		if converted and agent.current_building != null and is_instance_valid(agent.current_building) and agent.current_building is BuildingZone:
-			(agent.current_building as BuildingZone).leave(agent)
-			agent.current_building = null
+		if converted:
+			agent.target_building = null
+			if agent.current_building != null and is_instance_valid(agent.current_building) and agent.current_building is BuildingZone:
+				(agent.current_building as BuildingZone).leave(agent)
+				agent.current_building = null
 
 		_tick_armory_reload(agent, dt_hours, infinite_ammo)
 
@@ -121,7 +123,7 @@ func step_simulation(sim_seconds_delta: float, sim_hours_delta: float, ctx: Dict
 		if total_dist <= 0.0:
 			continue
 
-		_move_agent_substepped(agent, total_dist, town, grid, is_night)
+		_move_agent_substepped(agent, total_dist, town, grid)
 
 	# 4. Collect any agents killed during this simulation step
 	_collect_dead_and_prune(dead_agents, grid)
@@ -140,6 +142,7 @@ func _collect_dead_and_prune(dead_agents: Array[Agent], grid: SpatialGrid) -> vo
 			if agent.current_building != null and is_instance_valid(agent.current_building) and agent.current_building is BuildingZone:
 				(agent.current_building as BuildingZone).leave(agent)
 			agent.current_building = null
+			agent.target_building = null
 			if grid != null:
 				grid.remove(agent)
 			unregister_agent(agent)
@@ -198,10 +201,11 @@ func _process_bucket(bucket_idx: int, ctx: Dictionary) -> void:
 			SurvivorFSM.decide(agent, ctx)
 
 
-func _move_agent_substepped(agent: Agent, total_dist: float, town: TownMap, grid: SpatialGrid, is_night: bool) -> void:
+func _move_agent_substepped(agent: Agent, total_dist: float, town: TownMap, grid: SpatialGrid) -> void:
 	var is_zombie: bool = agent.stats.role == AgentStats.Role.ZOMBIE
 	var steps: int = maxi(1, ceili(total_dist / MAX_STEP_PX))
 	var step_budget: float = total_dist / float(steps)
+	var sep_vec: Vector2 = _compute_separation(agent, grid)
 
 	for _step: int in range(steps):
 		while agent.path_index < agent.path.size() and agent.position.distance_to(agent.path[agent.path_index]) <= WAYPOINT_REACH_PX:
@@ -218,7 +222,6 @@ func _move_agent_substepped(agent: Agent, total_dist: float, town: TownMap, grid
 
 		var move_dir: Vector2 = to_wp / dist
 		var step_len: float = minf(step_budget, dist)
-		var sep_vec: Vector2 = _compute_separation(agent, grid)
 		var step_delta: Vector2 = move_dir * step_len + sep_vec * minf(step_budget * 0.25, 1.5)
 		if step_delta.length() > MAX_STEP_PX:
 			step_delta = step_delta.normalized() * MAX_STEP_PX
@@ -239,8 +242,8 @@ func _move_agent_substepped(agent: Agent, total_dist: float, town: TownMap, grid
 		grid.move(agent, agent.position)
 
 	if not is_zombie and agent.stats.state_name == &"FLEE_TO_SHELTER" and town != null:
-		var shelter: BuildingZone = SurvivorFSM.find_safe_shelter(agent, town, grid, is_night)
-		if shelter != null:
+		var shelter: BuildingZone = agent.target_building
+		if shelter != null and is_instance_valid(shelter) and not shelter.is_breached() and shelter.can_enter():
 			var targeting_shelter: bool = (
 				not agent.path.is_empty()
 				and shelter.world_rect.has_point(agent.path[agent.path.size() - 1])
@@ -251,9 +254,12 @@ func _move_agent_substepped(agent: Agent, total_dist: float, town: TownMap, grid
 			)
 			if targeting_shelter and past_door and shelter.enter(agent):
 				agent.current_building = shelter
+				agent.target_building = null
 				agent.stats.state_name = &"SHELTERED"
 				agent.path = PackedVector2Array()
 				agent.path_index = 0
+		else:
+			agent.target_building = null
 
 
 func _compute_separation(agent: Agent, grid: SpatialGrid) -> Vector2:

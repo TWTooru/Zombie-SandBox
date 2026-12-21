@@ -369,6 +369,9 @@ func _on_restore_defaults_pressed() -> void:
 	if cfg != null:
 		cfg.reset_to_defaults()
 		sync_from_config()
+		var bus := _get_sim_events()
+		if bus != null:
+			bus.speed_changed.emit(cfg.sim_speed)
 
 
 func _get_sim_config() -> SimConfigNode:

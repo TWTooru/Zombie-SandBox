@@ -39,10 +39,8 @@ static func decide(agent: Agent, ctx: Dictionary) -> void:
 			if not _is_valid_living_human(node, agent):
 				continue
 			var h: Agent = node as Agent
-			if h.current_building != null and is_instance_valid(h.current_building) and h.current_building is BuildingZone:
-				var hb: BuildingZone = h.current_building as BuildingZone
-				if not hb.is_breached() and agent.current_building != hb:
-					continue
+			if TownMap.is_wall_occluded(agent.position, h.position, town):
+				continue
 			var d_sq: float = agent.position.distance_squared_to(h.position)
 			if d_sq < nearest_dist_sq:
 				nearest_dist_sq = d_sq

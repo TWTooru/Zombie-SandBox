@@ -78,7 +78,8 @@ func run(runner: Node) -> bool:
 	var rmb_down := InputEventMouseButton.new()
 	rmb_down.button_index = MOUSE_BUTTON_RIGHT
 	rmb_down.pressed = true
-	cam._unhandled_input(rmb_down)
+	Input.parse_input_event(rmb_down)
+	Input.flush_buffered_events()
 	var drag := InputEventMouseMotion.new()
 	drag.relative = Vector2(-25.0, 15.0)
 	cam._unhandled_input(drag)
@@ -87,7 +88,18 @@ func run(runner: Node) -> bool:
 	var rmb_up := InputEventMouseButton.new()
 	rmb_up.button_index = MOUSE_BUTTON_RIGHT
 	rmb_up.pressed = false
-	cam._unhandled_input(rmb_up)
+	Input.parse_input_event(rmb_up)
+	Input.flush_buffered_events()
+	runner.assert_eq(cam._is_dragging, false, "releasing RMB clears _is_dragging")
+
+	# Stuck _is_dragging clears on mouse motion when neither RMB nor MMB is pressed
+	var pos_before_stuck: Vector2 = cam.position
+	cam._is_dragging = true
+	var stuck_motion := InputEventMouseMotion.new()
+	stuck_motion.relative = Vector2(-50.0, 20.0)
+	cam._unhandled_input(stuck_motion)
+	runner.assert_eq(cam._is_dragging, false, "stuck _is_dragging clears on motion without drag button held")
+	runner.assert_eq(cam.position, pos_before_stuck, "stuck motion does not pan camera once cleared")
 
 	# DebugOverlay safely guards freed selected_agent and draws damaged BuildingZone doors
 	var town := TownMap.new()

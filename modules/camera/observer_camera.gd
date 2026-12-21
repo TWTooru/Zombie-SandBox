@@ -40,11 +40,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			set_zoom_level(zoom.x / ZOOM_STEP_FACTOR)
 			_mark_input_handled()
 		elif mb.button_index == MOUSE_BUTTON_RIGHT or mb.button_index == MOUSE_BUTTON_MIDDLE:
-			_is_dragging = mb.pressed
+			_is_dragging = mb.pressed or _has_drag_button_pressed()
 			_mark_input_handled()
 	elif event is InputEventMouseMotion:
 		var motion := event as InputEventMouseMotion
 		if _is_dragging:
+			if not _has_drag_button_pressed():
+				_is_dragging = false
+				return
 			# Grab-and-drag: dragging the mouse right pulls the world right (moves camera left).
 			pan_by_screen_delta(-motion.relative)
 			_mark_input_handled()
@@ -112,6 +115,10 @@ func _clamp_to_bounds(pos: Vector2) -> Vector2:
 		clampf(pos.x, world_bounds.position.x, world_bounds.end.x),
 		clampf(pos.y, world_bounds.position.y, world_bounds.end.y)
 	)
+
+
+func _has_drag_button_pressed() -> bool:
+	return Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE)
 
 
 func _mark_input_handled() -> void:

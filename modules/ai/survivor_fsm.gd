@@ -47,15 +47,14 @@ static func decide(agent: Agent, ctx: Dictionary) -> void:
 		if active_building.is_breached():
 			active_building.leave(agent)
 			agent.current_building = null
+			agent.target_building = null
 			agent.path = PackedVector2Array()
 			agent.path_index = 0
 			active_building = null
 
 	for z: Agent in visible_zombies:
-		if z.current_building != null and is_instance_valid(z.current_building) and z.current_building is BuildingZone:
-			var zb: BuildingZone = z.current_building as BuildingZone
-			if not zb.is_breached() and active_building != zb:
-				continue
+		if TownMap.is_wall_occluded(agent.position, z.position, town):
+			continue
 		var d_sq: float = agent.position.distance_squared_to(z.position)
 		if d_sq < nearest_dist_sq:
 			nearest_dist_sq = d_sq
@@ -72,6 +71,7 @@ static func decide(agent: Agent, ctx: Dictionary) -> void:
 		if zombie_inside_shelter:
 			active_building.leave(agent)
 			agent.current_building = null
+			agent.target_building = null
 			agent.path = PackedVector2Array()
 			agent.path_index = 0
 			evacuated_building = active_building
@@ -84,6 +84,7 @@ static func decide(agent: Agent, ctx: Dictionary) -> void:
 				and agent.stats.ammo < agent.stats.max_ammo
 			)
 			if reloading_in_armory or is_night or nearest_zombie != null:
+				agent.target_building = null
 				agent.stats.state_name = &"SHELTERED"
 				agent.path = PackedVector2Array()
 				agent.path_index = 0
@@ -91,6 +92,7 @@ static func decide(agent: Agent, ctx: Dictionary) -> void:
 			# Daytime and safe outside: exit shelter to roam
 			active_building.leave(agent)
 			agent.current_building = null
+			agent.target_building = null
 			agent.stats.state_name = &"IDLE_WANDER"
 			agent.path = PackedVector2Array()
 			agent.path_index = 0
@@ -115,6 +117,7 @@ static func decide(agent: Agent, ctx: Dictionary) -> void:
 		_flee_to_shelter(agent, town, sound, rng, noise_mult, null, visible_zombies, evacuated_building)
 		return
 
+	agent.target_building = null
 	agent.stats.state_name = &"IDLE_WANDER"
 	if agent.path.is_empty() or agent.path_index >= agent.path.size():
 		_pick_wander_path(agent, town, grid, rng)
@@ -207,6 +210,7 @@ static func _engage_combat(
 		_flee_to_shelter(agent, town, sound, rng, noise_mult, target, [target] as Array[Agent], null)
 		return
 
+	agent.target_building = null
 	agent.stats.state_name = &"ENGAGE_COMBAT"
 
 	if agent.attack_cooldown <= 0.0:
@@ -258,19 +262,23 @@ static func _flee_to_shelter(
 		sound.emit_noise(agent.position, &"scream", noise_mult)
 
 	if town == null:
+		agent.target_building = null
 		return
 
 	var shelter: BuildingZone = _find_safe_shelter_from_zombies(agent.position, town, visible_zombies, excluded_building)
 	if shelter == null:
+		agent.target_building = null
 		_flee_outdoors_away_from_threat(agent, town, nearest_zombie, excluded_building, rng)
 		return
 
+	agent.target_building = shelter
 	var past_door: bool = (
 		shelter.world_rect.has_point(agent.position)
 		and town.nav_grid.world_to_tile(agent.position) != shelter.door_tile
 	)
 	if past_door and shelter.enter(agent):
 		agent.current_building = shelter
+		agent.target_building = null
 		agent.stats.state_name = &"SHELTERED"
 		agent.path = PackedVector2Array()
 		agent.path_index = 0

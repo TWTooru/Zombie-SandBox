@@ -54,6 +54,18 @@ var _atlas_cols: int = 8
 var _open_walkable_tiles: Array[Vector2i] = []
 
 
+## Returns true if any intact building encloses one world position without enclosing the other.
+static func is_wall_occluded(pos_a: Vector2, pos_b: Vector2, town: TownMap) -> bool:
+	if town == null:
+		return false
+	for b: BuildingZone in town.buildings:
+		if b == null or b.is_breached():
+			continue
+		if b.world_rect.has_point(pos_a) != b.world_rect.has_point(pos_b):
+			return true
+	return false
+
+
 ## Generates the 88x60 town layout, buildings, navigation grids, and TileMapLayer visuals.
 func generate_town(seed_value: int, tileset_texture: Texture2D = null) -> void:
 	buildings.clear()

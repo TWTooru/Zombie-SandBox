@@ -10,6 +10,7 @@ var visual: AgentVisual = null
 var path: PackedVector2Array = PackedVector2Array()
 var path_index: int = 0
 var current_building: RefCounted = null
+var target_building: BuildingZone = null
 var attack_cooldown: float = 0.0
 var reload_accum: float = 0.0
 
@@ -27,6 +28,7 @@ func setup(id: int, initial_role: int, rng: RandomNumberGenerator) -> void:
 	path = PackedVector2Array()
 	path_index = 0
 	current_building = null
+	target_building = null
 	attack_cooldown = 0.0
 	reload_accum = 0.0
 	if visual != null:
@@ -80,6 +82,7 @@ func tick_conversion(sim_hours_delta: float, spawn_mutation: int, long_term_scal
 		stats.conversion_hours_left = 0.0
 		stats.ammo = 0
 		stats.apply_mutation(spawn_mutation, long_term_scale)
+		target_building = null
 		stats.state_name = &"IDLE_WANDER"
 		if visual != null:
 			visual.refresh_appearance(stats)

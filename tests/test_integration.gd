@@ -20,6 +20,26 @@ func run(runner: Node) -> bool:
 	runner.assert_eq(counts0["zombies"], 2, "spawns exact initial_infected")
 	runner.assert_eq(counts0["armed"], 16, "spawns exact armed survivor ratio")
 
+	# Indoor-spawned survivors are registered in their BuildingZone; patient zero keeps current_building == null
+	for a: Agent in sim.agents:
+		if a.stats.role == AgentStats.Role.ZOMBIE:
+			runner.assert_eq(a.current_building, null, "initial zombie keeps current_building == null")
+		else:
+			var inside_any := false
+			for b: BuildingZone in sim.town_map.buildings:
+				if b.world_rect.has_point(a.position):
+					inside_any = true
+					break
+			if inside_any and a.current_building != null:
+				runner.assert_eq(a.stats.state_name, &"SHELTERED", "indoor-spawned survivor starts SHELTERED")
+
+	# MainSimulation._process clamps huge frame delta to <= 0.1s
+	SimConfig.sim_speed = 1.0
+	var accum_before: float = sim.clock.accum_hours
+	sim._process(5.0)
+	runner.assert_true(is_equal_approx(sim.clock.accum_hours - accum_before, 0.1), "_process clamps huge delta to 0.1s")
+	SimConfig.sim_speed = 5.0
+
 	# Simulate 40 seconds of 5x gameplay (~200 sim hours = >8 days)
 	for _i in range(400):
 		sim.step_frame(0.1)
