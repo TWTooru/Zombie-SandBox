@@ -5,22 +5,22 @@ extends Node
 
 const PRESETS: Dictionary = {
 	&"gunshot": {
-		"base_radius": 320.0,
+		"base_radius": 460.0,
 		"intensity": 1.0,
 		"duration": 2.5,
 	},
 	&"breach": {
-		"base_radius": 160.0,
+		"base_radius": 220.0,
 		"intensity": 0.7,
 		"duration": 2.0,
 	},
 	&"scream": {
-		"base_radius": 160.0,
+		"base_radius": 220.0,
 		"intensity": 0.6,
 		"duration": 1.8,
 	},
 	&"footsteps": {
-		"base_radius": 80.0,
+		"base_radius": 100.0,
 		"intensity": 0.3,
 		"duration": 1.4,
 	},

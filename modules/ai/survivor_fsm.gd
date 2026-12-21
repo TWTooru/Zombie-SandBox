@@ -78,7 +78,7 @@ static func decide(agent: Agent, ctx: Dictionary) -> void:
 			active_building = null
 		else:
 			var reloading_in_armory: bool = (
-				active_building.building_type == BuildingZone.BuildingType.ARMORY
+				active_building.can_replenish_ammo()
 				and agent.stats.role == AgentStats.Role.ARMED
 				and not infinite_ammo
 				and agent.stats.ammo < agent.stats.max_ammo
@@ -324,7 +324,7 @@ static func _flee_outdoors_away_from_threat(
 				break
 
 	if inside_building != null:
-		var exit_pos: Vector2 = town.nav_grid.tile_to_world(inside_building.door_tile + Vector2i(0, 1))
+		var exit_pos: Vector2 = town.nav_grid.tile_to_world(inside_building.get_outside_door_tile())
 		var exit_path: PackedVector2Array = town.nav_grid.find_world_path(agent.position, exit_pos, false)
 		if exit_path.is_empty():
 			exit_path = PackedVector2Array([inside_building.door_world_pos, exit_pos])
@@ -395,7 +395,7 @@ static func _pick_wander_path(
 				return
 
 	var r: RandomNumberGenerator = rng if rng != null else RandomNumberGenerator.new()
-	var dest: Vector2 = town.random_road_or_open_pos(r)
+	var dest: Vector2 = town.random_nearby_walkable_pos(agent.position, 512.0 if r.randf() < 0.85 else 1100.0, r)
 	var roam_path: PackedVector2Array = town.nav_grid.find_world_path(agent.position, dest, false)
 	if not roam_path.is_empty():
 		agent.path = roam_path
