@@ -1,18 +1,20 @@
 """Builds a subsetted Traditional Chinese TTF font for Godot Web/desktop UI.
 
 Extracts ASCII, UI/punctuation symbols, and all Traditional Chinese characters
-needed by the Zombie Apocalypse Sim UI and docs from Windows Microsoft JhengHei
-(`C:/Windows/Fonts/msjh.ttc`, fontNumber=0) into `assets/fonts/ui_tc.ttf`.
+needed by the Zombie Apocalypse Sim UI and docs from Noto Sans TC (SIL OFL 1.1,
+see `assets/fonts/OFL.txt`) into `assets/fonts/ui_tc.ttf`.
+
+Usage: python scripts/build_font_subset.py --source <NotoSansTC ttf>
+A variable font is pinned to weight 400 before subsetting.
 """
 
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 from fontTools.subset import Options, Subsetter
 from fontTools.ttLib import TTFont
-
-SOURCE_FONT = Path("C:/Windows/Fonts/msjh.ttc")
-FONT_INDEX = 0
+from fontTools.varLib.instancer import instantiateVariableFont
 
 UI_SYMBOLS = "•—–…：（）「」【】、，。！？％＋－×÷"
 
@@ -76,14 +78,20 @@ def collect_project_chars(root: Path, source_cmap: dict[int, str]) -> tuple[set[
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--source", required=True, type=Path, help="Noto Sans TC .ttf to subset")
+    source = parser.parse_args().source
+
     repo_root = Path(__file__).resolve().parent.parent
     out_path = repo_root / "assets" / "fonts" / "ui_tc.ttf"
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    if not SOURCE_FONT.exists():
-        raise FileNotFoundError(f"Source font not found: {SOURCE_FONT}")
+    if not source.exists():
+        raise FileNotFoundError(f"Source font not found: {source}")
 
-    font = TTFont(str(SOURCE_FONT), fontNumber=FONT_INDEX)
+    font = TTFont(str(source))
+    if "fvar" in font:
+        font = instantiateVariableFont(font, {"wght": 400})
     source_cmap = font.getBestCmap() or {}
     required_unicodes, unicodes = collect_project_chars(repo_root, source_cmap)
     options = Options()

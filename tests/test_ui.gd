@@ -18,6 +18,7 @@ func run(runner: Node) -> bool:
 			all_chars_present = false
 			break
 	runner.assert_true(all_chars_present, "embedded font covers representative Traditional Chinese and UI punctuation glyphs")
+	runner.assert_eq(_missing_font_chars(theme.default_font), "", "embedded font covers every non-ASCII char in main/ and modules/")
 
 	var chart := PopulationChart.new()
 	chart.record_sample(1.0, 249, 1)
@@ -135,3 +136,22 @@ func run(runner: Node) -> bool:
 	panel.free()
 	SimConfig.reset_to_defaults()
 	return true
+
+
+## Returns every non-ASCII char used by any .gd under main/ and modules/ that the font cannot draw.
+func _missing_font_chars(font: Font) -> String:
+	var missing: Dictionary = {}
+	var pending: Array[String] = ["res://main", "res://modules"]
+	while not pending.is_empty():
+		var dir_path: String = pending.pop_back()
+		for sub: String in DirAccess.get_directories_at(dir_path):
+			pending.append(dir_path.path_join(sub))
+		for file_name: String in DirAccess.get_files_at(dir_path):
+			if not file_name.ends_with(".gd"):
+				continue
+			var text := FileAccess.get_file_as_string(dir_path.path_join(file_name))
+			for i: int in range(text.length()):
+				var cp := text.unicode_at(i)
+				if cp >= 0x80 and not font.has_char(cp):
+					missing[String.chr(cp)] = true
+	return "".join(PackedStringArray(missing.keys()))
