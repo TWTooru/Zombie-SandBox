@@ -71,5 +71,40 @@ func run(runner: Node) -> bool:
 	runner.assert_eq(sim.chart.samples.size(), 1, "reset clears stale chart samples")
 
 	sim.free()
+
+	_test_regional_start(runner, packed)
 	SimConfig.reset_to_defaults()
 	return true
+
+
+## Default view, outbreak locations, and how the starting population spreads over the region.
+func _test_regional_start(runner: Node, packed: PackedScene) -> void:
+	SimConfig.reset_to_defaults()
+	var sim: MainSimulation = packed.instantiate()
+	runner.add_child(sim)
+	runner.assert_true(is_equal_approx(sim.camera.zoom.x, 0.34), "opens zoomed out to 0.34x")
+	runner.assert_eq(sim.camera.world_bounds, Rect2(0.0, 0.0, 4224.0, 2880.0), "camera covers the regional map")
+
+	var occupied := 0
+	var majors := 0
+	for b: BuildingZone in sim.town_map.buildings:
+		if b.is_major_landmark():
+			majors += 1
+			if not b.occupants.is_empty():
+				occupied += 1
+	runner.assert_true(float(occupied) / float(majors) >= 0.8, "most strongholds start inhabited")
+
+	SimConfig.initial_population = 200
+	SimConfig.initial_infected = 3
+	SimConfig.patient_zero_spawn = SimConfigNode.SpawnMode.TRANSIT_HUB
+	sim.start_new_simulation()
+	var hub: BuildingZone = sim.town_map.get_buildings_by_type(BuildingZone.BuildingType.TRANSIT_HUB)[0]
+	var infected_in_hub := 0
+	for a: Agent in sim.agents:
+		if a.stats.role == AgentStats.Role.ZOMBIE and hub.world_rect.has_point(a.position):
+			infected_in_hub += 1
+	runner.assert_eq(infected_in_hub, 3, "TRANSIT_HUB spawn starts the outbreak inside the hub")
+	var farm: BuildingZone = sim.town_map.get_buildings_by_type(BuildingZone.BuildingType.FARM)[0]
+	runner.assert_true(not farm.occupants.is_empty(), "the remote farm starts inhabited")
+
+	sim.free()

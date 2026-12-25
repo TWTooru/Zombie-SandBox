@@ -78,7 +78,7 @@ func _build_layout() -> void:
 
 	_add_section_header("【開局設定 (重開生效)】")
 
-	var pop_pair := _add_slider_row("初始人口", 50.0, 500.0, 5.0, _on_pop_changed)
+	var pop_pair := _add_slider_row("初始人口", 50.0, 1000.0, 10.0, _on_pop_changed)
 	_pop_slider = pop_pair[0] as HSlider
 	_pop_value = pop_pair[1] as Label
 
@@ -93,8 +93,9 @@ func _build_layout() -> void:
 	spawn_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	spawn_row.add_child(spawn_lbl)
 	_spawn_option = OptionButton.new()
-	_spawn_option.add_item("醫院", SimConfigNode.SpawnMode.HOSPITAL)
-	_spawn_option.add_item("隨機", SimConfigNode.SpawnMode.RANDOM)
+	_spawn_option.add_item("中央醫院", SimConfigNode.SpawnMode.HOSPITAL)
+	_spawn_option.add_item("隨機地點", SimConfigNode.SpawnMode.RANDOM)
+	_spawn_option.add_item("公車總站", SimConfigNode.SpawnMode.TRANSIT_HUB)
 	_spawn_option.focus_mode = Control.FOCUS_NONE
 	_spawn_option.item_selected.connect(_on_spawn_mode_selected)
 	spawn_row.add_child(_spawn_option)
@@ -184,8 +185,7 @@ func sync_from_config() -> void:
 	_inf_slider.value = float(cfg.initial_infected)
 	_inf_value.text = "%d" % cfg.initial_infected
 
-	var spawn_idx: int = 0 if cfg.patient_zero_spawn == SimConfigNode.SpawnMode.HOSPITAL else 1
-	_spawn_option.select(spawn_idx)
+	_spawn_option.select(_spawn_option.get_item_index(cfg.patient_zero_spawn))
 
 	_armed_slider.value = cfg.armed_ratio
 	_armed_value.text = "%d%%" % roundi(cfg.armed_ratio * 100.0)

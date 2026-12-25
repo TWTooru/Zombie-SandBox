@@ -7,6 +7,8 @@ const SELECTION_RADIUS: float = 10.0
 const DOOR_BAR_WIDTH: float = 20.0
 const DOOR_BAR_HEIGHT: float = 3.0
 const DOOR_BAR_OFFSET: Vector2 = Vector2(-10.0, -12.0)
+const LANDMARK_FONT_SIZE: int = 13
+const LANDMARK_PADDING: Vector2 = Vector2(5.0, 2.0)
 
 var selected_agent: Node2D = null:
 	set(value):
@@ -19,6 +21,8 @@ var selected_agent: Node2D = null:
 var town_map: TownMap = null
 var is_night: bool = false
 var _had_damaged_doors: bool = false
+var _label_font: Font = null
+var _label_scale: float = 1.0
 var show_overlay: bool = true:
 	set(value):
 		if show_overlay != value:
@@ -42,6 +46,10 @@ func _process(_delta: float) -> void:
 		selected_agent = null
 	if not show_overlay:
 		return
+	var label_scale: float = _current_label_scale()
+	if not is_equal_approx(label_scale, _label_scale):
+		_label_scale = label_scale
+		queue_redraw()
 	var has_damaged_doors: bool = not get_damaged_doors().is_empty()
 	if selected_agent != null or has_damaged_doors or _had_damaged_doors:
 		_had_damaged_doors = has_damaged_doors
@@ -66,6 +74,7 @@ func _draw() -> void:
 		return
 	_draw_damaged_doors()
 	_draw_selected_agent()
+	_draw_landmarks()
 
 
 func _draw_damaged_doors() -> void:
@@ -106,6 +115,33 @@ func _draw_selected_agent() -> void:
 				draw_arc(agent_pos, sight_radius, 0.0, TAU, 64, Color(0.4, 0.85, 1.0, 0.35), 1.0, true)
 			if agent.stats.role == AgentStats.Role.ARMED:
 				draw_arc(agent_pos, SurvivorFSM.COMBAT_RANGE_PX, 0.0, TAU, 64, Color(1.0, 0.65, 0.2, 0.35), 1.0, true)
+
+
+## Nameplates counter-scale the camera zoom so they stay readable from far out.
+func _current_label_scale() -> float:
+	var cam: Camera2D = get_viewport().get_camera_2d() if is_inside_tree() else null
+	if cam == null:
+		return 1.0
+	return clampf(1.0 / maxf(cam.zoom.x, 0.001), 0.65, 3.2)
+
+
+func _draw_landmarks() -> void:
+	if town_map == null:
+		return
+	if _label_font == null:
+		_label_font = ResourceLoader.load(UIThemeBuilder.FONT_PATH) as Font
+		if _label_font == null:
+			_label_font = ThemeDB.fallback_font
+	var inv_scale: float = _current_label_scale()
+	for landmark: Dictionary in town_map.landmarks:
+		var label: String = landmark["name"]
+		var text_size: Vector2 = _label_font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, LANDMARK_FONT_SIZE)
+		var box := Rect2(Vector2(-text_size.x * 0.5, -text_size.y) - LANDMARK_PADDING, text_size + LANDMARK_PADDING * 2.0)
+		draw_set_transform(to_local(landmark["pos"]), 0.0, Vector2(inv_scale, inv_scale))
+		draw_rect(box, Color(0.06, 0.08, 0.11, 0.82))
+		var baseline := Vector2(-text_size.x * 0.5, -text_size.y + _label_font.get_ascent(LANDMARK_FONT_SIZE))
+		draw_string(_label_font, baseline, label, HORIZONTAL_ALIGNMENT_LEFT, -1, LANDMARK_FONT_SIZE, Color(0.95, 0.96, 1.0))
+	draw_set_transform_matrix(Transform2D.IDENTITY)
 
 
 func _on_agent_selected(agent: Node2D) -> void:

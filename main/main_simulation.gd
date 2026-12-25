@@ -111,7 +111,7 @@ func _build_subtree() -> void:
 	camera.name = "ObserverCamera"
 	camera.world_bounds = map_bounds
 	camera.position = map_bounds.size * 0.5
-	camera.set_zoom_level(0.9)
+	camera.set_zoom_level(0.34)
 	add_child(camera)
 
 	_ui_layer = CanvasLayer.new()
@@ -213,7 +213,12 @@ func start_new_simulation() -> void:
 	if param_drawer != null:
 		param_drawer.sync_from_config()
 
-	inspector_and_log.append_log("[Day 1 02:00] 爆發開始：出現零號病人！")
+	var origin_name := "隨機街區"
+	if cfg == null or cfg.patient_zero_spawn == SimConfigNode.SpawnMode.HOSPITAL:
+		origin_name = "中央醫院"
+	elif cfg.patient_zero_spawn == SimConfigNode.SpawnMode.TRANSIT_HUB:
+		origin_name = "公車總站"
+	inspector_and_log.append_log("[Day 1 02:00] 爆發開始：%s出現零號病人！" % origin_name)
 	var counts: Dictionary = get_population_counts()
 	chart.record_sample(clock.get_day_float(), int(counts["humans"]), int(counts["zombies"]))
 	hud.update_status(
@@ -365,18 +370,34 @@ func _spawn_initial_population(cfg: SimConfigNode) -> void:
 	var armed_count: int = clampi(roundi(float(survivor_count) * armed_ratio), 0, survivor_count)
 	var civilian_count: int = survivor_count - armed_count
 
-	var hospitals: Array[BuildingZone] = town_map.get_buildings_by_type(BuildingZone.BuildingType.HOSPITAL)
-	var armories: Array[BuildingZone] = town_map.get_buildings_by_type(BuildingZone.BuildingType.ARMORY)
-	var houses: Array[BuildingZone] = town_map.get_buildings_by_type(BuildingZone.BuildingType.HOUSE)
+	var hospitals := town_map.get_buildings_by_type(BuildingZone.BuildingType.HOSPITAL)
+	var hubs := town_map.get_buildings_by_type(BuildingZone.BuildingType.TRANSIT_HUB)
+	var markets := town_map.get_buildings_by_type(BuildingZone.BuildingType.SUPERMARKET)
+	var farms := town_map.get_buildings_by_type(BuildingZone.BuildingType.FARM)
+	var strongholds := town_map.get_buildings_by_type(BuildingZone.BuildingType.ARMORY)
+	strongholds.append_array(town_map.get_buildings_by_type(BuildingZone.BuildingType.PRISON))
+
+	# Houses east of the river are the rural district around the farm.
+	var city_houses: Array[BuildingZone] = []
+	var rural_houses: Array[BuildingZone] = []
+	for house: BuildingZone in town_map.get_buildings_by_type(BuildingZone.BuildingType.HOUSE):
+		if house.tile_rect.position.x > TownMap.BRIDGE_X_END:
+			rural_houses.append(house)
+		else:
+			city_houses.append(house)
 
 	var next_id: int = 1
 	var bus := _get_sim_events()
+	var outbreak: Array[BuildingZone] = []
+	if spawn_mode == SimConfigNode.SpawnMode.HOSPITAL:
+		outbreak = hospitals
+	elif spawn_mode == SimConfigNode.SpawnMode.TRANSIT_HUB:
+		outbreak = hubs
 
 	for i: int in range(infected_count):
 		var spawn_pos: Vector2
-		if spawn_mode == SimConfigNode.SpawnMode.HOSPITAL and not hospitals.is_empty():
-			var hospital: BuildingZone = hospitals[i % hospitals.size()]
-			spawn_pos = hospital.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
+		if not outbreak.is_empty():
+			spawn_pos = outbreak[i % outbreak.size()].random_interior_world_pos(_rng, TownMap.TILE_SIZE)
 		else:
 			spawn_pos = town_map.random_road_or_open_pos(_rng)
 		_spawn_single_agent(next_id, AgentStats.Role.ZOMBIE, spawn_pos, bus)
@@ -385,43 +406,55 @@ func _spawn_initial_population(cfg: SimConfigNode) -> void:
 	for i: int in range(armed_count):
 		var spawn_pos: Vector2
 		var spawn_building: BuildingZone = null
-		if not armories.is_empty() and _rng.randf() < 0.6:
-			var armory: BuildingZone = armories[i % armories.size()]
-			if i % 2 == 0:
-				spawn_pos = armory.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
-				spawn_building = armory
+		var roll: float = _rng.randf()
+		if roll < 0.60 and not strongholds.is_empty():
+			var base: BuildingZone = strongholds[i % strongholds.size()]
+			if _rng.randf() < 0.6:
+				spawn_building = base
+				spawn_pos = base.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
 			else:
-				var street_pos: Vector2 = armory.door_world_pos + Vector2(_rng.randf_range(-24.0, 24.0), float(TownMap.TILE_SIZE))
-				spawn_pos = town_map.nav_grid.clamp_to_walkable(street_pos, armory.door_world_pos + Vector2(0.0, float(TownMap.TILE_SIZE)), false)
-		elif not houses.is_empty() and _rng.randf() < 0.5:
-			var house: BuildingZone = houses[_rng.randi_range(0, houses.size() - 1)]
-			spawn_pos = house.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
-			spawn_building = house
+				spawn_pos = _street_pos_outside(base)
+		elif roll < 0.80 and not (hubs.is_empty() or markets.is_empty()):
+			spawn_pos = _street_pos_outside(hubs[0] if _rng.randf() < 0.5 else markets[0])
 		else:
 			spawn_pos = town_map.random_road_or_open_pos(_rng)
-			if not hospitals.is_empty() and hospitals[0].world_rect.grow(96.0).has_point(spawn_pos):
-				spawn_pos = town_map.random_road_or_open_pos(_rng)
 		var armed_agent := _spawn_single_agent(next_id, AgentStats.Role.ARMED, spawn_pos, bus)
 		_register_indoor_spawn(armed_agent, spawn_building)
 		next_id += 1
 
+	# Cumulative shares of the civilian population; the remainder starts outdoors.
+	var shares: Array = [
+		[0.18, hospitals],
+		[0.28, hubs],
+		[0.40, markets],
+		[0.46, farms],
+		[0.52, rural_houses],
+		[0.82, city_houses],
+	]
 	for i: int in range(civilian_count):
 		var roll: float = _rng.randf()
-		var spawn_pos: Vector2
 		var spawn_building: BuildingZone = null
-		if roll < 0.30 and not hospitals.is_empty():
-			var h: BuildingZone = hospitals[i % hospitals.size()]
-			spawn_pos = h.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
-			spawn_building = h
-		elif roll < 0.65 and not houses.is_empty():
-			var house: BuildingZone = houses[_rng.randi_range(0, houses.size() - 1)]
-			spawn_pos = house.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
-			spawn_building = house
-		else:
-			spawn_pos = town_map.random_road_or_open_pos(_rng)
+		for share: Array in shares:
+			var candidates: Array[BuildingZone] = share[1]
+			if roll < float(share[0]) and not candidates.is_empty():
+				spawn_building = candidates[_rng.randi_range(0, candidates.size() - 1)]
+				break
+		var spawn_pos: Vector2 = (
+			spawn_building.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
+			if spawn_building != null
+			else town_map.random_road_or_open_pos(_rng)
+		)
 		var civ_agent := _spawn_single_agent(next_id, AgentStats.Role.CIVILIAN, spawn_pos, bus)
 		_register_indoor_spawn(civ_agent, spawn_building)
 		next_id += 1
+
+
+## A walkable spot on the street just outside a building's door.
+func _street_pos_outside(building: BuildingZone) -> Vector2:
+	var door_front: Vector2 = building.get_outside_door_world_pos(TownMap.TILE_SIZE)
+	var along_wall := Vector2(building.door_outward).orthogonal()
+	var spot: Vector2 = door_front + along_wall * _rng.randf_range(-24.0, 24.0)
+	return town_map.nav_grid.clamp_to_walkable(spot, door_front, false)
 
 
 func _register_indoor_spawn(agent: Agent, building_hint: BuildingZone) -> void:

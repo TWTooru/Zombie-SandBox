@@ -10,7 +10,7 @@ func run(runner: Node) -> bool:
 	runner.assert_true(theme != null, "dark theme builds cleanly")
 	runner.assert_true(theme.default_font != null, "embedded Traditional Chinese font loads into Theme")
 
-	var required_ui_sample := "白天夜晚暫停重開參數面板人口曲線圖事件日誌個體觀察卡武裝倖存者狂奔種重甲巨屍累積死亡剩餘：（）「」【】、，。！？％＋－×÷0123456789AZaz"
+	var required_ui_sample := "白天夜晚暫停重開參數面板人口曲線圖事件日誌個體觀察卡武裝倖存者狂奔種重甲巨屍累積死亡剩餘：（）「」【】、，。！？％＋－×÷0123456789AZaz中央醫院公車總站市區警局南區軍械庫大型量販超市高牆監獄偏遠農場北側大橋南側大橋隨機地點"
 	var all_chars_present := true
 	for i: int in range(required_ui_sample.length()):
 		var cp: int = required_ui_sample.unicode_at(i)
@@ -88,6 +88,19 @@ func run(runner: Node) -> bool:
 	drawer._spawn_option.select(1)
 	drawer._spawn_option.item_selected.emit(1)
 	runner.assert_eq(SimConfig.patient_zero_spawn, SimConfigNode.SpawnMode.RANDOM, "ParamDrawer updates patient_zero_spawn")
+
+	runner.assert_eq(drawer._pop_slider.max_value, 1000.0, "population slider goes up to 1000")
+	drawer._pop_slider.value = 750.0
+	runner.assert_eq(SimConfig.initial_population, 750, "ParamDrawer can request 750 people")
+	var hub_index: int = drawer._spawn_option.get_item_index(SimConfigNode.SpawnMode.TRANSIT_HUB)
+	runner.assert_true(hub_index >= 0, "spawn option offers the transit hub")
+	if hub_index >= 0:
+		drawer._spawn_option.select(hub_index)
+		drawer._spawn_option.item_selected.emit(hub_index)
+		runner.assert_eq(SimConfig.patient_zero_spawn, SimConfigNode.SpawnMode.TRANSIT_HUB, "ParamDrawer selects TRANSIT_HUB")
+		drawer._spawn_option.select(0)
+		drawer.sync_from_config()
+		runner.assert_eq(drawer._spawn_option.get_selected_id(), SimConfigNode.SpawnMode.TRANSIT_HUB, "ParamDrawer syncs TRANSIT_HUB back")
 
 	SimConfig.reset_to_defaults()
 	drawer.sync_from_config()
