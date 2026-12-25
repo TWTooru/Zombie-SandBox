@@ -361,6 +361,6 @@ runner.assert_eq(infected_wounded.stats.is_infected, true, "medicine never cures
 
 | 時點 | avg_ms | p95_ms | 備註 |
 |---|---|---|---|
-| Task 2 完成 | | | |
+| Task 2 完成 | 4.900 | 7.035 | 450 人、10 倍速、600 幀，headless，三次中位數 |
 | Task 7 完成 | | | |
 | 不出手的一局 | — | — | 結局在第 __ 天 |

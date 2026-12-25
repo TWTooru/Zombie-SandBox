@@ -122,7 +122,7 @@ func _current_label_scale() -> float:
 	var cam: Camera2D = get_viewport().get_camera_2d() if is_inside_tree() else null
 	if cam == null:
 		return 1.0
-	return clampf(1.0 / maxf(cam.zoom.x, 0.001), 0.65, 3.2)
+	return clampf(1.0 / maxf(cam.zoom.x, 0.001), 0.65, 5.0)
 
 
 func _draw_landmarks() -> void:
