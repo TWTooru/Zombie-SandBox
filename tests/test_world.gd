@@ -96,12 +96,13 @@ func run(runner: Node) -> bool:
 	runner.assert_eq(clamped, outside, "closed door blocks zombie clamp_to_walkable tunneling")
 
 	var breached_events: Array = []
-	SimEvents.building_breached.connect(func(bid: int, bname: String) -> void: breached_events.append([bid, bname]), CONNECT_ONE_SHOT)
+	SimEvents.building_breached.connect(func(bid: int, bname: String, cause: StringName) -> void: breached_events.append([bid, bname, cause]), CONNECT_ONE_SHOT)
 	var just_breached := town.damage_building_door(shelter, shelter.max_door_hp + 10.0)
 	runner.assert_true(just_breached, "door breaches when damaged past max_door_hp")
 	runner.assert_true(shelter.is_breached(), "shelter reports breached after door HP reaches 0")
 	runner.assert_eq(breached_events.size(), 1, "breach emits SimEvents.building_breached")
 	runner.assert_eq(breached_events[0][0], shelter.building_id, "building_breached payload matches building_id")
+	runner.assert_eq(breached_events[0][2] if breached_events.size() > 0 else null, &"zombies", "breach is blamed on zombies by default")
 	runner.assert_true(not town.damage_building_door(shelter, 10.0), "already breached door does not re-breach")
 	runner.assert_true(town.nav_grid.find_world_path(outside, inside, true).size() >= 2, "zombie paths inside after breach")
 
@@ -201,6 +202,8 @@ func run(runner: Node) -> bool:
 	bz.interior_tiles = [Vector2i(12, 12)]
 	runner.assert_eq(bz.random_interior_world_pos(interior_sample_rng, 16), Vector2(200.0, 200.0), "random_interior_world_pos samples interior_tiles")
 
+	_test_repair_and_place_names(runner, town)
+
 	for occ in occupants_temp:
 		occ.free()
 	orphan_town.free()
@@ -209,6 +212,32 @@ func run(runner: Node) -> bool:
 	z_node.free()
 	town.free()
 	return true
+
+
+## Door repair, breach causes, and place names used by the god powers.
+func _test_repair_and_place_names(runner: Node, town: TownMap) -> void:
+	var gb: BuildingZone = town.get_buildings_by_type(BuildingZone.BuildingType.SUPERMARKET)[0]
+	var closed_coords: Vector2i = town.tile_layer.get_cell_atlas_coords(gb.door_tile)
+	var causes: Array = []
+	var on_breach := func(_bid: int, _bname: String, cause: StringName) -> void: causes.append(cause)
+	SimEvents.building_breached.connect(on_breach)
+	town.damage_building_door(gb, gb.door_hp, &"god")
+	SimEvents.building_breached.disconnect(on_breach)
+	runner.assert_eq(causes, [&"god"], "breach reports its cause")
+
+	town.repair_building_door(gb)
+	runner.assert_eq(gb.door_hp, gb.max_door_hp, "repair restores full door hp")
+	runner.assert_true(town.nav_grid.zombie_astar.is_point_solid(gb.door_tile), "repaired door blocks zombies")
+	runner.assert_true(not town.nav_grid.human_astar.is_point_solid(gb.door_tile), "repaired door admits humans")
+	runner.assert_eq(town.tile_layer.get_cell_atlas_coords(gb.door_tile), closed_coords, "repaired door is drawn closed again")
+
+	var farm: BuildingZone = town.get_buildings_by_type(BuildingZone.BuildingType.FARM)[0]
+	runner.assert_eq(town.nearest_place_name(farm.world_rect.get_center()), "偏遠農場", "names the building under the point")
+	for landmark: Dictionary in town.landmarks:
+		if landmark["name"] == "北側大橋":
+			runner.assert_eq(town.nearest_place_name(landmark["pos"]), "北側大橋", "names a bridge when standing on it")
+	var house: BuildingZone = town.get_buildings_by_type(BuildingZone.BuildingType.HOUSE)[0]
+	runner.assert_true(house.building_name.begins_with("民宅 "), "houses have Chinese names")
 
 
 func _verify_stronghold_counts(runner: Node, town_map: TownMap, label_prefix: String) -> void:

@@ -2,6 +2,7 @@ class_name SimulationClock
 extends RefCounted
 
 ## Tracks simulation calendar time (Day 1 02:00 start), step-by-step hour/day events, and end conditions.
+## `ended` means the current outcome has already been announced; it never stops the clock.
 
 var current_day: int = 1
 var current_hour: int = 2
@@ -21,7 +22,7 @@ func reset() -> void:
 
 ## Advances simulation time sequentially by whole hours and returns simulated hours elapsed.
 func advance(real_delta: float, sim_speed: float, events: Node = null) -> float:
-	if sim_speed <= 0.0 or ended or real_delta <= 0.0:
+	if sim_speed <= 0.0 or real_delta <= 0.0:
 		return 0.0
 
 	var sim_hours: float = real_delta * sim_speed
@@ -52,9 +53,11 @@ func get_formatted_time() -> String:
 	return "Day %03d %02d:00" % [current_day, current_hour]
 
 
-## Checks win/loss conditions and emits simulation_ended once when a faction wins.
+## Emits simulation_ended once per win. The world keeps running; the check re-arms when both sides are back.
 func check_end_condition(human_count: int, zombie_count: int, converting_count: int, events: Node = null) -> StringName:
 	if ended:
+		if human_count > 0 and zombie_count > 0:
+			ended = false
 		return &""
 
 	var bus: Node = _resolve_events(events)

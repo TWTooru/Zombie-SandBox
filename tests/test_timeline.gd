@@ -57,7 +57,11 @@ func run(runner: Node) -> bool:
 	runner.assert_eq(outcome, &"zombies_win", "0 humans triggers zombies_win outcome")
 	runner.assert_eq(clock.ended, true, "ended flag set after zombies_win")
 	runner.assert_eq(ended_events.size(), 1, "simulation_ended emitted once")
-	runner.assert_eq(clock.advance(10.0, 5.0, bus), 0.0, "ended clock advances 0 hours")
+	runner.assert_eq(clock.advance(1.0, 5.0, bus), 5.0, "world keeps running after an outcome")
+	runner.assert_eq(clock.check_end_condition(0, 10, 0, bus), &"", "same outcome is not announced twice")
+	runner.assert_eq(clock.check_end_condition(5, 10, 0, bus), &"", "both sides present re-arms the outcome")
+	runner.assert_eq(clock.ended, false, "outcome is re-armed")
+	runner.assert_eq(clock.check_end_condition(0, 10, 0, bus), &"zombies_win", "outcome is announced again")
 
 	# Humans win path on fresh reset
 	clock.reset()

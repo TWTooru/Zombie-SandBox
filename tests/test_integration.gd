@@ -73,6 +73,7 @@ func run(runner: Node) -> bool:
 	sim.free()
 
 	_test_regional_start(runner, packed)
+	_test_world_outlives_outcome(runner, packed)
 	SimConfig.reset_to_defaults()
 	return true
 
@@ -107,4 +108,22 @@ func _test_regional_start(runner: Node, packed: PackedScene) -> void:
 	var farm: BuildingZone = sim.town_map.get_buildings_by_type(BuildingZone.BuildingType.FARM)[0]
 	runner.assert_true(not farm.occupants.is_empty(), "the remote farm starts inhabited")
 
+	sim.free()
+
+
+## One side dying out shows the banner but never freezes the world.
+func _test_world_outlives_outcome(runner: Node, packed: PackedScene) -> void:
+	SimConfig.reset_to_defaults()
+	SimConfig.initial_population = 60
+	SimConfig.sim_speed = 5.0
+	var sim: MainSimulation = packed.instantiate()
+	runner.add_child(sim)
+	for a: Agent in sim.agents:
+		if a.stats.role != AgentStats.Role.ZOMBIE:
+			a.stats.hp = 0.0
+	sim.step_frame(0.1)
+	var after_first: float = sim.clock.get_day_float()
+	sim.step_frame(0.1)
+	runner.assert_true(sim.hud.get_outcome_text() != "", "extinction shows the outcome banner")
+	runner.assert_true(sim.clock.get_day_float() > after_first, "time keeps passing after the outcome")
 	sim.free()

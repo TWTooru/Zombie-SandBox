@@ -268,25 +268,24 @@ func step_frame(real_delta: float) -> void:
 					_agents_container.remove_child(dead_agent)
 				dead_agent.queue_free()
 
-	var is_sim_running: bool = sim_speed > 0.0 and not clock.ended
+	var is_sim_running: bool = sim_speed > 0.0
 	_update_agent_visuals(real_delta, is_sim_running)
 
 	var counts: Dictionary = get_population_counts()
-	if not clock.ended:
-		var outcome: StringName = clock.check_end_condition(
-			int(counts["humans"]),
-			int(counts["zombies"]),
-			int(counts["converting"]),
-			bus
-		)
-		if outcome != &"":
-			var summary := ""
-			if outcome == &"zombies_win":
-				summary = "第 %d 天全鎮淪陷！所有人類皆已陣亡或轉化（累積死亡 %d）" % [clock.current_day, dead_count]
-			else:
-				summary = "第 %d 天疫情肅清！剩餘 %d 名倖存者守住城鎮（累積死亡 %d）" % [clock.current_day, int(counts["humans"]), dead_count]
-			hud.show_outcome_banner(summary)
-			inspector_and_log.append_log("[%s] %s" % [clock.get_formatted_time(), summary])
+	var outcome: StringName = clock.check_end_condition(
+		int(counts["humans"]),
+		int(counts["zombies"]),
+		int(counts["converting"]),
+		bus
+	)
+	if outcome != &"":
+		var summary := ""
+		if outcome == &"zombies_win":
+			summary = "第 %d 天全鎮淪陷！所有人類皆已陣亡或轉化（累積死亡 %d）" % [clock.current_day, dead_count]
+		else:
+			summary = "第 %d 天疫情肅清！剩餘 %d 名倖存者守住城鎮（累積死亡 %d）" % [clock.current_day, int(counts["humans"]), dead_count]
+		hud.show_outcome_banner(summary)
+		inspector_and_log.append_log("[%s] %s" % [clock.get_formatted_time(), summary])
 
 	hud.update_status(
 		clock.get_formatted_time(),
@@ -570,7 +569,9 @@ func _on_day_passed(day: int) -> void:
 		inspector_and_log.append_log("[Day %d] 里程碑達成！存活人類 %d | 殭屍 %d" % [day, int(counts["humans"]), int(counts["zombies"])])
 
 
-func _on_building_breached(_building_id: int, building_name: String) -> void:
+func _on_building_breached(_building_id: int, building_name: String, cause: StringName) -> void:
+	if cause == &"god":
+		return
 	inspector_and_log.append_log("[%s] %s 大門被殭屍攻破！" % [clock.get_formatted_time(), building_name])
 
 
