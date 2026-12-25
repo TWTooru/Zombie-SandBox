@@ -4,7 +4,7 @@ extends RefCounted
 ## Procedural 16x16 pixel-art generator with static texture caching for agents and town tiles.
 
 const SPRITE_SIZE: int = 16
-const TILE_COUNT: int = 8
+const TILE_COUNT: int = 16
 
 static var _frame_cache: Dictionary = {}
 
@@ -23,7 +23,7 @@ static func get_character_frames(role: int, mutation: int) -> Array[ImageTexture
 	return out
 
 
-## Creates the 128x16 (8 tiles of 16x16) town tileset atlas matching TownMap tile indices 0..7.
+## Creates the 256x16 (16 tiles of 16x16) town tileset atlas matching TownMap tile indices 0..15.
 static func create_town_tileset_texture() -> ImageTexture:
 	var img := Image.create(SPRITE_SIZE * TILE_COUNT, SPRITE_SIZE, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0, 0, 0, 0))
@@ -302,4 +302,67 @@ static func _paint_town_tile(img: Image, tile_idx: int, ox: int) -> void:
 						col = Color(0.52, 0.35, 0.19)
 					elif (px + py) % 5 == 0:
 						col = Color(0.34, 0.26, 0.20)
+				8: # WATER
+					col = Color(0.11, 0.28, 0.48)
+					if (py == 3 and (px % 6 == 1 or px % 6 == 2)) or (py == 11 and ((px + 3) % 6 == 1 or (px + 3) % 6 == 2)):
+						col = Color(0.25, 0.50, 0.74)
+					elif (py == 7 and (px % 8 == 2 or px % 8 == 3)) or (py == 14 and ((px + 4) % 8 == 2)):
+						col = Color(0.20, 0.43, 0.66)
+					elif (px * 3 + py * 5) % 13 == 0:
+						col = Color(0.08, 0.22, 0.40)
+				9: # BRIDGE
+					col = Color(0.35, 0.37, 0.41)
+					if py == 0 or py == 15:
+						col = Color(0.18, 0.20, 0.24)
+					elif py == 1 or py == 14:
+						col = Color(0.52, 0.56, 0.60) if (px % 4 != 0) else Color(0.26, 0.28, 0.32)
+					elif py == 7 or py == 8:
+						col = Color(0.86, 0.78, 0.34) if (px % 6 < 3) else Color(0.35, 0.37, 0.41)
+					elif py == 3 or py == 12:
+						col = Color(0.76, 0.78, 0.80)
+					elif px % 8 == 0:
+						col = Color(0.28, 0.30, 0.34)
+				10: # SUPERMARKET_FLOOR
+					var checker: bool = (int(px / 4) + int(py / 4)) % 2 == 0
+					col = Color(0.86, 0.88, 0.90) if checker else Color(0.75, 0.80, 0.85)
+					if px % 4 == 0 or py % 4 == 0:
+						col = Color(0.65, 0.70, 0.75)
+				11: # PRISON_WALL
+					col = Color(0.22, 0.24, 0.27)
+					if py <= 1 or py >= 14:
+						col = Color(0.34, 0.37, 0.42) if (px % 4 != 0) else Color(0.15, 0.17, 0.20)
+					elif py == 7 or (px == 0 or px == 8):
+						col = Color(0.14, 0.16, 0.19)
+					elif (px * 5 + py * 7) % 11 == 0:
+						col = Color(0.27, 0.29, 0.33)
+				12: # PRISON_FLOOR
+					col = Color(0.29, 0.31, 0.34)
+					if px % 8 == 0 or py % 8 == 0:
+						col = Color(0.20, 0.22, 0.25)
+					elif px % 8 == 1 or py % 8 == 1:
+						col = Color(0.34, 0.36, 0.40)
+					elif (px * 7 + py * 3) % 17 == 0:
+						col = Color(0.25, 0.27, 0.30)
+				13: # TRANSIT_FLOOR
+					col = Color(0.42, 0.45, 0.50)
+					if py >= 12 and py <= 13:
+						col = Color(0.88, 0.74, 0.18) if ((px + py) % 2 == 0) else Color(0.74, 0.60, 0.14)
+					elif px % 4 == 0 or py % 4 == 0:
+						col = Color(0.33, 0.36, 0.41)
+					elif (px + py) % 7 == 0:
+						col = Color(0.47, 0.50, 0.55)
+				14: # FARM_FLOOR
+					col = Color(0.56, 0.38, 0.21)
+					if py % 4 == 0 or ((px + int(py / 4) * 6) % 12 == 0):
+						col = Color(0.38, 0.24, 0.13)
+					elif (px * 3 + py * 5) % 9 == 0:
+						col = Color(0.63, 0.44, 0.25)
+				15: # FARMLAND
+					col = Color(0.31, 0.21, 0.13)
+					if py % 4 == 0:
+						col = Color(0.23, 0.15, 0.09)
+					elif py % 4 == 2 and (px % 3 != 0):
+						col = Color(0.25, 0.55, 0.22)
+					elif py % 4 == 1 and (px % 3 == 1):
+						col = Color(0.36, 0.68, 0.28)
 			img.set_pixel(ox + px, py, col)

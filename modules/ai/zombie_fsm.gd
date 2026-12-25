@@ -50,6 +50,8 @@ static func decide(agent: Agent, ctx: Dictionary) -> void:
 	if nearest_human != null and nearest_dist_sq <= BITE_RANGE_PX * BITE_RANGE_PX:
 		if _is_valid_living_human(nearest_human, agent):
 			agent.stats.state_name = &"BITE_INFECT"
+			agent.cached_goal_state = &""
+			agent.cached_goal_tile = Vector2i(-1, -1)
 			agent.path = PackedVector2Array()
 			agent.path_index = 0
 			if agent.attack_cooldown <= 0.0:
@@ -67,6 +69,8 @@ static func decide(agent: Agent, ctx: Dictionary) -> void:
 	var door_target: BuildingZone = _find_adjacent_door_target(agent, town)
 	if door_target != null:
 		agent.stats.state_name = &"ATTACK_DOOR"
+		agent.cached_goal_state = &""
+		agent.cached_goal_tile = Vector2i(-1, -1)
 		agent.path = PackedVector2Array()
 		agent.path_index = 0
 		if agent.attack_cooldown <= 0.0:
@@ -88,11 +92,13 @@ static func decide(agent: Agent, ctx: Dictionary) -> void:
 
 	# 5. Roam
 	agent.stats.state_name = &"ROAM"
+	agent.cached_goal_state = &""
+	agent.cached_goal_tile = Vector2i(-1, -1)
 	if agent.path.is_empty() or agent.path_index >= agent.path.size():
 		if town != null:
 			var r: RandomNumberGenerator = rng if rng != null else RandomNumberGenerator.new()
-			var roam_pos: Vector2 = town.random_road_or_open_pos(r)
-			_path_to(agent, roam_pos, town)
+			var roam_pos: Vector2 = town.random_nearby_walkable_pos(agent.position, 512.0 if r.randf() < 0.85 else 1100.0, r)
+			_path_to_cached(agent, roam_pos, town, &"")
 
 
 static func _is_valid_living_human(node: Node2D, self_agent: Agent) -> bool:
@@ -134,9 +140,28 @@ static func _building_has_living_occupants(building: BuildingZone) -> bool:
 
 
 static func _path_to(agent: Agent, target_pos: Vector2, town: TownMap) -> void:
+	_path_to_cached(agent, target_pos, town, &"CHASE_PREY")
+
+
+static func _path_to_sound(agent: Agent, sound_pos: Vector2, town: TownMap) -> void:
+	_path_to_cached(agent, sound_pos, town, &"INVESTIGATE_SOUND")
+
+
+static func _path_to_cached(agent: Agent, target_pos: Vector2, town: TownMap, state_tag: StringName) -> void:
 	if town == null or town.nav_grid == null:
 		agent.path = PackedVector2Array([target_pos])
 		agent.path_index = 0
+		agent.cached_goal_tile = Vector2i(-1, -1)
+		agent.cached_goal_state = &""
+		return
+	var goal_tile: Vector2i = town.nav_grid.world_to_tile(target_pos)
+	if (
+		state_tag != &""
+		and agent.cached_goal_state == state_tag
+		and not agent.path.is_empty()
+		and agent.path_index < agent.path.size()
+		and absi(goal_tile.x - agent.cached_goal_tile.x) + absi(goal_tile.y - agent.cached_goal_tile.y) <= 2
+	):
 		return
 	var computed: PackedVector2Array = town.nav_grid.find_world_path(agent.position, target_pos, true)
 	if computed.is_empty():
@@ -145,20 +170,12 @@ static func _path_to(agent: Agent, target_pos: Vector2, town: TownMap) -> void:
 		computed = PackedVector2Array([target_pos])
 	agent.path = computed
 	agent.path_index = 0
-
-
-static func _path_to_sound(agent: Agent, sound_pos: Vector2, town: TownMap) -> void:
-	if town == null or town.nav_grid == null:
-		agent.path = PackedVector2Array([sound_pos])
-		agent.path_index = 0
-		return
-	var computed: PackedVector2Array = town.nav_grid.find_world_path(agent.position, sound_pos, true)
-	if computed.is_empty():
-		computed = _fallback_door_path(agent.position, sound_pos, town)
-	if computed.is_empty():
-		computed = PackedVector2Array([sound_pos])
-	agent.path = computed
-	agent.path_index = 0
+	if state_tag != &"":
+		agent.cached_goal_tile = goal_tile
+		agent.cached_goal_state = state_tag
+	else:
+		agent.cached_goal_tile = Vector2i(-1, -1)
+		agent.cached_goal_state = &""
 
 
 static func _fallback_door_path(from_pos: Vector2, target_pos: Vector2, town: TownMap) -> PackedVector2Array:
@@ -166,11 +183,11 @@ static func _fallback_door_path(from_pos: Vector2, target_pos: Vector2, town: To
 		if b.is_breached():
 			continue
 		if b.world_rect.has_point(target_pos) and not b.world_rect.has_point(from_pos):
-			var outside_door: Vector2 = b.door_world_pos + Vector2(0.0, float(TownMap.TILE_SIZE))
+			var outside_door: Vector2 = b.get_outside_door_world_pos(TownMap.TILE_SIZE)
 			var p_out: PackedVector2Array = town.nav_grid.find_world_path(from_pos, outside_door, true)
 			return p_out if not p_out.is_empty() else PackedVector2Array([outside_door])
 		if b.world_rect.has_point(from_pos) and not b.world_rect.has_point(target_pos):
-			var inside_door: Vector2 = b.door_world_pos - Vector2(0.0, float(TownMap.TILE_SIZE))
+			var inside_door: Vector2 = b.get_inside_door_world_pos(TownMap.TILE_SIZE)
 			var p_in: PackedVector2Array = town.nav_grid.find_world_path(from_pos, inside_door, true)
 			return p_in if not p_in.is_empty() else PackedVector2Array([inside_door])
 	return PackedVector2Array()

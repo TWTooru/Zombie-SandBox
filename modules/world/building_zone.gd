@@ -3,7 +3,15 @@ extends RefCounted
 
 ## Represents a town building shelter with a destructible door and occupant capacity.
 
-enum BuildingType { HOSPITAL = 0, ARMORY = 1, HOUSE = 2 }
+enum BuildingType {
+	HOSPITAL = 0,
+	ARMORY = 1,
+	HOUSE = 2,
+	TRANSIT_HUB = 3,
+	SUPERMARKET = 4,
+	PRISON = 5,
+	FARM = 6,
+}
 
 var building_id: int = 0
 var building_name: String = ""
@@ -12,6 +20,8 @@ var tile_rect: Rect2i = Rect2i()
 var world_rect: Rect2 = Rect2()
 var door_tile: Vector2i = Vector2i.ZERO
 var door_world_pos: Vector2 = Vector2.ZERO
+var door_outward: Vector2i = Vector2i(0, 1)
+var interior_tiles: Array[Vector2i] = []
 var door_hp: float = 120.0
 var max_door_hp: float = 120.0
 var max_occupants: int = 10
@@ -63,12 +73,44 @@ func damage_door(amount: float) -> bool:
 	return is_breached()
 
 
+## Returns the tile immediately outside the door based on door_outward.
+func get_outside_door_tile() -> Vector2i:
+	return door_tile + door_outward
+
+
+## Returns the world-space center of the tile immediately outside the door.
+func get_outside_door_world_pos(tile_size: int = 16) -> Vector2:
+	return _tile_center(get_outside_door_tile(), tile_size)
+
+
+## Returns the world-space center of the tile immediately inside the door.
+func get_inside_door_world_pos(tile_size: int = 16) -> Vector2:
+	return _tile_center(door_tile - door_outward, tile_size)
+
+
+## Returns true if this building stocks ammunition for replenishment.
+func can_replenish_ammo() -> bool:
+	return building_type == BuildingType.ARMORY or building_type == BuildingType.PRISON
+
+
+## Returns true if this building is a major stronghold landmark rather than a house.
+func is_major_landmark() -> bool:
+	return building_type != BuildingType.HOUSE
+
+
 ## Returns a random walkable interior world position inside the building walls.
 func random_interior_world_pos(rng: RandomNumberGenerator, tile_size: int = 16) -> Vector2:
+	if not interior_tiles.is_empty():
+		var tile: Vector2i = interior_tiles[rng.randi_range(0, interior_tiles.size() - 1)]
+		return _tile_center(tile, tile_size)
 	var min_x: int = tile_rect.position.x + 1
 	var max_x: int = maxi(min_x, tile_rect.end.x - 2)
 	var min_y: int = tile_rect.position.y + 1
 	var max_y: int = maxi(min_y, tile_rect.end.y - 2)
 	var tx: int = rng.randi_range(min_x, max_x)
 	var ty: int = rng.randi_range(min_y, max_y)
-	return Vector2((float(tx) + 0.5) * float(tile_size), (float(ty) + 0.5) * float(tile_size))
+	return _tile_center(Vector2i(tx, ty), tile_size)
+
+
+func _tile_center(tile: Vector2i, tile_size: int) -> Vector2:
+	return (Vector2(tile) + Vector2(0.5, 0.5)) * float(tile_size)

@@ -48,7 +48,7 @@ func run(runner: Node) -> bool:
 	runner.assert_eq(speed_events, [5.0], "TopBarHUD emits SimEvents.speed_changed")
 	SimConfig.initial_population = 9999
 	hud.trigger_reset()
-	runner.assert_eq(SimConfig.initial_population, 500, "TopBarHUD reset sanitizes SimConfig")
+	runner.assert_eq(SimConfig.initial_population, 1000, "TopBarHUD reset sanitizes SimConfig")
 	runner.assert_eq(reset_calls.size(), 1, "TopBarHUD reset emits simulation_reset_requested")
 
 	SimEvents.speed_changed.disconnect(speed_cb)

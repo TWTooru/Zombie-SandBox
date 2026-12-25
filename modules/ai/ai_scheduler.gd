@@ -174,7 +174,7 @@ func _tick_armory_reload(agent: Agent, dt_hours: float, infinite_ammo: bool) -> 
 		agent.reload_accum = 0.0
 		return
 	var building: BuildingZone = agent.current_building as BuildingZone
-	if building.is_breached() or building.building_type != BuildingZone.BuildingType.ARMORY:
+	if building.is_breached() or not building.can_replenish_ammo():
 		agent.reload_accum = 0.0
 		return
 	if agent.stats.ammo >= agent.stats.max_ammo:

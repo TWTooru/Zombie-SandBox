@@ -12,18 +12,19 @@ func run(runner: Node) -> bool:
 	rng.seed = 99
 
 	# 1. Armed survivor shoots zombie -> emits gunshot -> zombie out of sight investigates gunshot
-	var road_y: float = town.nav_grid.tile_to_world(Vector2i(25, 28)).y
+	var road_origin: Vector2 = town.nav_grid.tile_to_world(Vector2i(90, 47))
+	var road_y: float = road_origin.y
 	var shooter := Agent.new()
 	shooter.setup(1, AgentStats.Role.ARMED, rng)
 	shooter.stats.nerve = 0.95
 	shooter.stats.skill = 1.0
-	shooter.position = Vector2(408.0, road_y)
+	shooter.position = road_origin
 	var near_z := Agent.new()
 	near_z.setup(2, AgentStats.Role.ZOMBIE, rng)
-	near_z.position = Vector2(468.0, road_y)
+	near_z.position = Vector2(road_origin.x + 60.0, road_y)
 	var far_z := Agent.new()
 	far_z.setup(3, AgentStats.Role.ZOMBIE, rng)
-	far_z.position = Vector2(628.0, road_y) # 220px away: outside 72px sight, inside 320px gunshot!
+	far_z.position = Vector2(road_origin.x + 240.0, road_y) # 240px away: outside 72px sight, inside 460px gunshot!
 
 	for a: Agent in [shooter, near_z, far_z]:
 		grid.insert(a, a.position)
@@ -71,7 +72,7 @@ func run(runner: Node) -> bool:
 	# 3. Review Focus #3: Zombie drops target immediately once victim converts to ZOMBIE
 	var victim := Agent.new()
 	victim.setup(4, AgentStats.Role.CIVILIAN, rng)
-	victim.position = Vector2(478.0, road_y)
+	victim.position = near_z.position + Vector2(10.0, 0.0)
 	grid.insert(victim, victim.position)
 	victim.stats.role = AgentStats.Role.ZOMBIE
 	ZombieFSM.decide(near_z, ctx)
@@ -80,12 +81,12 @@ func run(runner: Node) -> bool:
 	# 4. Review Focus #3: Freed agent in SpatialGrid or stale target does not crash FSMs
 	var ephemeral := Agent.new()
 	ephemeral.setup(5, AgentStats.Role.ZOMBIE, rng)
-	ephemeral.position = Vector2(armory.door_world_pos.x, armory.door_world_pos.y + 40.0)
+	ephemeral.position = armory.get_outside_door_world_pos(TownMap.TILE_SIZE) + Vector2(armory.door_outward) * 24.0
 	grid.insert(ephemeral, ephemeral.position)
 	ephemeral.free()
 	var civ := Agent.new()
 	civ.setup(6, AgentStats.Role.CIVILIAN, rng)
-	civ.position = Vector2(armory.door_world_pos.x, armory.door_world_pos.y + 20.0)
+	civ.position = armory.get_outside_door_world_pos(TownMap.TILE_SIZE) + Vector2(armory.door_outward) * 4.0
 	grid.insert(civ, civ.position)
 	SurvivorFSM.decide(civ, ctx)
 	runner.assert_eq(civ.stats.state_name, &"IDLE_WANDER", "freed zombie is ignored safely by SurvivorFSM")
@@ -114,7 +115,7 @@ func run(runner: Node) -> bool:
 	var door_z := Agent.new()
 	door_z.setup(9, AgentStats.Role.ZOMBIE, rng)
 	door_z.stats.apply_mutation(AgentStats.Mutation.BRUTE, 1.0)
-	door_z.position = house.door_world_pos + Vector2(0.0, 14.0)
+	door_z.position = house.get_outside_door_world_pos(TownMap.TILE_SIZE) - Vector2(house.door_outward) * 2.0
 	grid.insert(door_z, door_z.position)
 	door_z.attack_cooldown = 0.0
 	house.door_hp = 20.0
@@ -144,7 +145,7 @@ func run(runner: Node) -> bool:
 	var runner_z := Agent.new()
 	runner_z.setup(11, AgentStats.Role.ZOMBIE, rng)
 	runner_z.stats.apply_mutation(AgentStats.Mutation.RUNNER, 1.0)
-	runner_z.position = intact_house.door_world_pos + Vector2(0.0, 20.0)
+	runner_z.position = intact_house.get_outside_door_world_pos(TownMap.TILE_SIZE) + Vector2(intact_house.door_outward) * 4.0
 	runner_z.stats.state_name = &"CHASE_PREY"
 	runner_z.path = PackedVector2Array([intact_house.random_interior_world_pos(rng)])
 	runner_z.path_index = 0
@@ -227,9 +228,9 @@ func run(runner: Node) -> bool:
 	runner.assert_true(not solo_civ.path.is_empty(), "outdoor fallback assigns a flee path out of compromised building")
 
 	# Outdoor survivor with no safe shelter flees away from visible threat
-	solo_civ.position = compromised_house.door_world_pos + Vector2(0.0, float(TownMap.TILE_SIZE) * 2.0)
+	solo_civ.position = compromised_house.get_outside_door_world_pos(TownMap.TILE_SIZE) + Vector2(compromised_house.door_outward) * float(TownMap.TILE_SIZE)
 	grid.move(solo_civ, solo_civ.position)
-	inside_z.position = compromised_house.door_world_pos + Vector2(0.0, float(TownMap.TILE_SIZE))
+	inside_z.position = compromised_house.get_outside_door_world_pos(TownMap.TILE_SIZE)
 	grid.move(inside_z, inside_z.position)
 	solo_civ.path = PackedVector2Array()
 	SurvivorFSM.decide(solo_civ, ctx)
@@ -247,12 +248,12 @@ func run(runner: Node) -> bool:
 	var outdoor_armed := Agent.new()
 	outdoor_armed.setup(17, AgentStats.Role.ARMED, rng)
 	outdoor_armed.stats.nerve = 0.95
-	outdoor_armed.position = occ_house.door_world_pos + Vector2(0.0, float(TownMap.TILE_SIZE))
+	outdoor_armed.position = occ_house.get_outside_door_world_pos(TownMap.TILE_SIZE)
 	grid.insert(outdoor_armed, outdoor_armed.position)
 
 	var indoor_z := Agent.new()
 	indoor_z.setup(18, AgentStats.Role.ZOMBIE, rng)
-	indoor_z.position = occ_house.door_world_pos - Vector2(0.0, float(TownMap.TILE_SIZE))
+	indoor_z.position = occ_house.get_inside_door_world_pos(TownMap.TILE_SIZE)
 	grid.insert(indoor_z, indoor_z.position)
 
 	SurvivorFSM.decide(outdoor_armed, ctx)
@@ -272,10 +273,91 @@ func run(runner: Node) -> bool:
 	ZombieFSM.decide(indoor_z, ctx)
 	runner.assert_eq(indoor_z.stats.state_name, &"CHASE_PREY", "zombie converted inside unbroken building chases sheltered human in same room")
 
+	# 14. PRISON replenishes armed survivor ammo and keeps reloading survivor sheltered
+	var prisons: Array[BuildingZone] = town.get_buildings_by_type(BuildingZone.BuildingType.PRISON)
+	runner.assert_true(not prisons.is_empty(), "town has a PRISON building")
+	var prison: BuildingZone = prisons[0]
+	if shooter.current_building != null and shooter.current_building is BuildingZone:
+		(shooter.current_building as BuildingZone).leave(shooter)
+	shooter.stats.ammo = 0
+	shooter.reload_accum = 0.0
+	prison.enter(shooter)
+	shooter.current_building = prison
+	shooter.stats.state_name = &"SHELTERED"
+	shooter.position = prison.random_interior_world_pos(rng)
+	grid.move(shooter, shooter.position)
+	SurvivorFSM.decide(shooter, ctx)
+	runner.assert_eq(shooter.stats.state_name, &"SHELTERED", "armed survivor stays sheltered in prison while reloading")
+	sched.step_simulation(0.5, 1.0, ctx)
+	runner.assert_true(shooter.stats.ammo >= 2, "sheltering inside prison replenishes ammo")
+
+	# 15. Non-south door evacuation paths to get_outside_door_tile(), not door_tile + (0, 1)
+	var west_building: BuildingZone = null
+	for b: BuildingZone in town.buildings:
+		if b.door_outward == Vector2i(-1, 0):
+			west_building = b
+			break
+	runner.assert_true(west_building != null, "town has at least one west-facing building")
+	var evac_civ := Agent.new()
+	evac_civ.setup(20, AgentStats.Role.CIVILIAN, rng)
+	var threat_z := Agent.new()
+	threat_z.setup(21, AgentStats.Role.ZOMBIE, rng)
+	if west_building != null:
+		evac_civ.position = west_building.get_inside_door_world_pos(TownMap.TILE_SIZE)
+		threat_z.position = west_building.world_rect.get_center()
+		SurvivorFSM._flee_outdoors_away_from_threat(evac_civ, town, threat_z, west_building, rng)
+		runner.assert_true(not evac_civ.path.is_empty(), "west-door evacuation assigns a path")
+		if not evac_civ.path.is_empty():
+			var evac_end_tile: Vector2i = town.nav_grid.world_to_tile(evac_civ.path[evac_civ.path.size() - 1])
+			runner.assert_eq(evac_end_tile, west_building.get_outside_door_tile(), "west-door evacuation exits to door_tile + (-1, 0)")
+			runner.assert_true(evac_end_tile != west_building.door_tile + Vector2i(0, 1), "west-door evacuation does not use hardcoded south offset")
+
+	# 16. Zombie goal-tile path cache reuses path for <= 2 Manhattan shift and invalidates on > 2 shift or state change
+	sound.clear()
+	var cache_z := Agent.new()
+	cache_z.setup(22, AgentStats.Role.ZOMBIE, rng)
+	cache_z.position = town.nav_grid.tile_to_world(Vector2i(129, 47))
+	var cache_prey := Agent.new()
+	cache_prey.setup(23, AgentStats.Role.CIVILIAN, rng)
+	cache_prey.position = town.nav_grid.tile_to_world(Vector2i(127, 47))
+	grid.insert(cache_z, cache_z.position)
+	grid.insert(cache_prey, cache_prey.position)
+
+	ZombieFSM.decide(cache_z, ctx)
+	runner.assert_eq(cache_z.stats.state_name, &"CHASE_PREY", "cache zombie enters CHASE_PREY")
+	runner.assert_eq(cache_z.cached_goal_tile, Vector2i(127, 47), "initial CHASE_PREY caches goal tile")
+	runner.assert_eq(cache_z.cached_goal_state, &"CHASE_PREY", "initial CHASE_PREY caches state tag")
+	var cached_path: PackedVector2Array = cache_z.path.duplicate()
+	runner.assert_true(cached_path.size() > 1, "initial CHASE_PREY path has multiple waypoints")
+	cache_z.path_index = 1
+
+	# Move prey by 1 tile (Manhattan distance 1 <= 2): keep cached path and path_index
+	cache_prey.position = town.nav_grid.tile_to_world(Vector2i(126, 47))
+	grid.move(cache_prey, cache_prey.position)
+	ZombieFSM.decide(cache_z, ctx)
+	runner.assert_eq(cache_z.path, cached_path, "1-tile prey move keeps cached path")
+	runner.assert_eq(cache_z.path_index, 1, "1-tile prey move does not reset path_index")
+	runner.assert_eq(cache_z.cached_goal_tile, Vector2i(127, 47), "1-tile prey move keeps cached goal tile")
+
+	# Move prey 4 tiles from cached tile (127 -> 131, Manhattan distance 4 > 2): invalidate and recompute
+	cache_prey.position = town.nav_grid.tile_to_world(Vector2i(131, 47))
+	grid.move(cache_prey, cache_prey.position)
+	ZombieFSM.decide(cache_z, ctx)
+	runner.assert_eq(cache_z.cached_goal_tile, Vector2i(131, 47), "4-tile prey move updates cached_goal_tile")
+	runner.assert_eq(cache_z.path_index, 0, "4-tile prey move resets path_index to 0")
+
+	# Entering BITE_INFECT clears cached_goal_state and cached_goal_tile
+	cache_prey.position = cache_z.position + Vector2(8.0, 0.0)
+	grid.move(cache_prey, cache_prey.position)
+	ZombieFSM.decide(cache_z, ctx)
+	runner.assert_eq(cache_z.stats.state_name, &"BITE_INFECT", "adjacent prey triggers BITE_INFECT")
+	runner.assert_eq(cache_z.cached_goal_state, &"", "BITE_INFECT clears cached_goal_state")
+	runner.assert_eq(cache_z.cached_goal_tile, Vector2i(-1, -1), "BITE_INFECT clears cached_goal_tile")
+
 	# Cleanup
 	sched.clear()
 	grid.clear()
-	for n: Node in [shooter, near_z, far_z, victim, civ, spot_z, occupant, door_z, dead_z, runner_z, conv_civ, trapped_civ, inside_z, solo_civ, outdoor_armed, indoor_z, sheltered_human, sound, town, cfg]:
+	for n: Node in [shooter, near_z, far_z, victim, civ, spot_z, occupant, door_z, dead_z, runner_z, conv_civ, trapped_civ, inside_z, solo_civ, outdoor_armed, indoor_z, sheltered_human, evac_civ, threat_z, cache_z, cache_prey, sound, town, cfg]:
 		if is_instance_valid(n):
 			n.free()
 	return true

@@ -13,6 +13,8 @@ var current_building: RefCounted = null
 var target_building: BuildingZone = null
 var attack_cooldown: float = 0.0
 var reload_accum: float = 0.0
+var cached_goal_tile: Vector2i = Vector2i(-1, -1)
+var cached_goal_state: StringName = &""
 
 
 func _init() -> void:
@@ -31,6 +33,8 @@ func setup(id: int, initial_role: int, rng: RandomNumberGenerator) -> void:
 	target_building = null
 	attack_cooldown = 0.0
 	reload_accum = 0.0
+	cached_goal_tile = Vector2i(-1, -1)
+	cached_goal_state = &""
 	if visual != null:
 		visual.refresh_appearance(stats)
 
@@ -83,6 +87,8 @@ func tick_conversion(sim_hours_delta: float, spawn_mutation: int, long_term_scal
 		stats.ammo = 0
 		stats.apply_mutation(spawn_mutation, long_term_scale)
 		target_building = null
+		cached_goal_tile = Vector2i(-1, -1)
+		cached_goal_state = &""
 		stats.state_name = &"IDLE_WANDER"
 		if visual != null:
 			visual.refresh_appearance(stats)
