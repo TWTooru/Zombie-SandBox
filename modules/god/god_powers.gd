@@ -70,7 +70,7 @@ func resolve_target(power: int, world_pos: Vector2, pick_radius: float, cfg: Sim
 			target["radius"] = LIGHTNING_RADIUS_PX
 			target["valid"] = _is_in_map(world_pos)
 		Power.WEAPON_DROP, Power.MEDICINE_DROP:
-			target["radius"] = CRATE_MARK_RADIUS_PX
+			target["radius"] = maxf(CRATE_MARK_RADIUS_PX, pick_radius)
 			target["valid"] = _can_stand_at(world_pos)
 		Power.SEND_SURVIVORS:
 			target["radius"] = SURVIVOR_SPREAD_PX

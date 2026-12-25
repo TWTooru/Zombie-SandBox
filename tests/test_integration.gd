@@ -87,6 +87,9 @@ func _test_regional_start(runner: Node, packed: PackedScene) -> void:
 	runner.add_child(sim)
 	runner.assert_true(is_equal_approx(sim.camera.zoom.x, 0.34), "opens zoomed out to 0.34x")
 	runner.assert_eq(sim.camera.world_bounds, Rect2(0.0, 0.0, 4224.0, 2880.0), "camera covers the regional map")
+	# Controls later in the tree are drawn and clicked first, so the HUD's banner must come after the side panels.
+	runner.assert_true(sim.hud.get_index() > sim.chart.get_parent().get_index(), "outcome banner is above the right sidebar")
+	runner.assert_true(sim.hud.get_index() > sim.param_drawer.get_index(), "outcome banner is above the parameter drawer")
 
 	var occupied := 0
 	var majors := 0

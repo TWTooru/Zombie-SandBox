@@ -271,6 +271,9 @@ func _build_subtree() -> void:
 	god_toolbar.offset_bottom = -8.0
 	_ui_root.add_child(god_toolbar)
 
+	# The outcome banner hangs below the top bar, over the side panels; keep its close button reachable.
+	_ui_root.move_child(hud, -1)
+
 	god_powers = GodPowers.new()
 	god_powers.setup(town_map, spatial_grid, sound_manager, supply_manager, _spawn_survivor, _count_population)
 

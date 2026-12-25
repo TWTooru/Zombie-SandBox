@@ -27,6 +27,7 @@ func run(runner: Node) -> bool:
 	_test_sound()
 	_test_lightning()
 	_test_crates()
+	_test_crate_ring()
 	_test_send_survivors()
 	_test_infect()
 	_test_doors()
@@ -155,6 +156,12 @@ func _test_crates() -> void:
 	if _supplies.drops.size() == 2:
 		_runner.assert_eq(_supplies.drops[0].kind, SupplyDrop.Kind.WEAPON, "weapon power drops weapons")
 		_runner.assert_eq(_supplies.drops[1].kind, SupplyDrop.Kind.MEDICINE, "medicine power drops medicine")
+
+
+func _test_crate_ring() -> void:
+	_new_scene()
+	_runner.assert_eq(_god.resolve_target(GodPowers.Power.WEAPON_DROP, _origin, 41.0, _cfg)["radius"], 41.0, "crate ring stays visible when zoomed out")
+	_runner.assert_eq(_god.resolve_target(GodPowers.Power.MEDICINE_DROP, _origin, 4.0, _cfg)["radius"], 8.0, "crate ring never shrinks inside the crate")
 
 
 func _test_send_survivors() -> void:
