@@ -45,5 +45,9 @@ func _color_for_kind(kind: StringName, alpha: float) -> Color:
 			return Color(1.0, 0.65, 0.15, alpha)
 		&"breach", &"scream":
 			return Color(0.95, 0.25, 0.25, alpha)
+		&"divine":
+			return Color(0.55, 0.82, 1.0, alpha)
+		&"thunder":
+			return Color(1.0, 0.96, 0.55, alpha)
 		_:
 			return Color(0.9, 0.9, 0.9, alpha * 0.5)

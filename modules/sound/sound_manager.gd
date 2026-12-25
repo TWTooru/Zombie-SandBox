@@ -3,7 +3,21 @@ extends Node
 
 ## Manages acoustic propagation, active sound decay, and listener scoring.
 
+## Presets that a player can spam while paused; a repeat this close refreshes the old wave instead.
+const REFRESHED_KINDS: Array[StringName] = [&"divine", &"thunder"]
+const REFRESH_RADIUS_PX: float = 32.0
+
 const PRESETS: Dictionary = {
+	&"divine": {
+		"base_radius": 700.0,
+		"intensity": 1.5,
+		"duration": 2.5,
+	},
+	&"thunder": {
+		"base_radius": 460.0,
+		"intensity": 1.0,
+		"duration": 2.5,
+	},
 	&"gunshot": {
 		"base_radius": 460.0,
 		"intensity": 1.0,
@@ -36,15 +50,15 @@ func emit_noise(world_pos: Vector2, kind: StringName, noise_mult: float = 1.0) -
 	var intensity: float = float(preset["intensity"])
 	var duration: float = float(preset["duration"])
 
-	var entry: Dictionary = {
-		"pos": world_pos,
-		"radius": radius,
-		"intensity": intensity,
-		"duration": duration,
-		"elapsed": 0.0,
-		"kind": kind,
-	}
-	_active_sounds.append(entry)
+	var entry: Dictionary = _find_refreshable(world_pos, kind)
+	if entry.is_empty():
+		_active_sounds.append(entry)
+	entry["pos"] = world_pos
+	entry["radius"] = radius
+	entry["intensity"] = intensity
+	entry["duration"] = duration
+	entry["elapsed"] = 0.0
+	entry["kind"] = kind
 
 	var main_loop: MainLoop = Engine.get_main_loop()
 	if main_loop is SceneTree:
@@ -53,6 +67,14 @@ func emit_noise(world_pos: Vector2, kind: StringName, noise_mult: float = 1.0) -
 			bus.sound_emitted.emit(world_pos, radius, intensity, kind)
 
 	return entry
+
+
+func _find_refreshable(world_pos: Vector2, kind: StringName) -> Dictionary:
+	if kind in REFRESHED_KINDS:
+		for sound: Dictionary in _active_sounds:
+			if sound["kind"] == kind and world_pos.distance_to(sound["pos"]) <= REFRESH_RADIUS_PX:
+				return sound
+	return {}
 
 
 ## Advances all active sound waves by sim_seconds_delta and removes expired sounds.

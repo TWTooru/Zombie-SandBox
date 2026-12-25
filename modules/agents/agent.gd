@@ -51,6 +51,17 @@ func arm() -> void:
 		visual.refresh_appearance(stats)
 
 
+## Kills outright: any infection ends with the body, so nothing rises.
+func smite() -> void:
+	if stats.hp <= 0.0 and not stats.is_converting:
+		return
+	stats.is_infected = false
+	stats.is_converting = false
+	stats.conversion_hours_left = 0.0
+	stats.hp = 0.0
+	_emit_agent_died(&"lightning")
+
+
 ## Applies damage and optional zombie infection roll; returns &"alive", &"converting", or &"dead".
 func apply_bite_or_damage(damage: float, from_zombie: bool, infection_chance: float, rng: RandomNumberGenerator) -> StringName:
 	if stats.is_converting:
