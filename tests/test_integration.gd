@@ -74,6 +74,7 @@ func run(runner: Node) -> bool:
 
 	_test_regional_start(runner, packed)
 	_test_world_outlives_outcome(runner, packed)
+	_test_crates_in_main_scene(runner, packed)
 	SimConfig.reset_to_defaults()
 	return true
 
@@ -126,4 +127,33 @@ func _test_world_outlives_outcome(runner: Node, packed: PackedScene) -> void:
 	sim.step_frame(0.1)
 	runner.assert_true(sim.hud.get_outcome_text() != "", "extinction shows the outcome banner")
 	runner.assert_true(sim.clock.get_day_float() > after_first, "time keeps passing after the outcome")
+	sim.free()
+
+
+## Crates dropped in the real scene are seen by survivors, and a restart removes them.
+func _test_crates_in_main_scene(runner: Node, packed: PackedScene) -> void:
+	SimConfig.reset_to_defaults()
+	SimConfig.initial_population = 60
+	var sim: MainSimulation = packed.instantiate()
+	runner.add_child(sim)
+	var spot: Vector2 = sim.town_map.nav_grid.tile_to_world(Vector2i(90, 47))
+	var civ: Agent = null
+	for a: Agent in sim.agents:
+		if a.stats.role == AgentStats.Role.CIVILIAN and a.current_building == null:
+			civ = a
+			break
+	for a: Agent in sim.agents:
+		if a.stats.role == AgentStats.Role.ZOMBIE:
+			a.stats.hp = 0.0
+	civ.position = spot
+	civ.stats.nerve = 0.9
+	sim.spatial_grid.move(civ, spot)
+	sim.supply_manager.add_drop(SupplyDrop.Kind.WEAPON, spot + Vector2(40.0, 0.0))
+	for _i in range(60):
+		sim.step_frame(0.1)
+		if civ.stats.role == AgentStats.Role.ARMED:
+			break
+	runner.assert_eq(civ.stats.role, AgentStats.Role.ARMED, "a survivor in the main scene fetches a crate")
+	sim.start_new_simulation()
+	runner.assert_eq(sim.supply_manager.drops.size(), 0, "restart removes crates")
 	sim.free()

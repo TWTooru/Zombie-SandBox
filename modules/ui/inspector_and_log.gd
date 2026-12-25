@@ -16,6 +16,7 @@ const STATE_LABELS: Dictionary = {
 	&"ATTACK_DOOR": "破門攻擊",
 	&"BITE_INFECT": "近戰撕咬",
 	&"CONVERTING": "倒地轉化",
+	&"FETCH_SUPPLY": "拿取補給",
 }
 
 const MUTATION_LABELS: Dictionary = {

@@ -11,6 +11,8 @@ const FIRE_COOLDOWN_SEC: float = 1.1
 const BULLET_DAMAGE: float = 26.0
 const PANIC_NERVE_THRESHOLD: float = 0.45
 const GROUP_TRUST_THRESHOLD: float = 0.6
+const FETCH_RADIUS_PX: float = 240.0
+const PICKUP_RADIUS_PX: float = 16.0
 
 
 ## Evaluates and updates the survivor's AI state, combat actions, and target path.
@@ -22,6 +24,12 @@ static func decide(agent: Agent, ctx: Dictionary) -> void:
 	if agent.stats.role == AgentStats.Role.ZOMBIE or agent.stats.is_converting or agent.stats.hp <= 0.0:
 		return
 
+	_decide_survivor(agent, ctx)
+	if agent.stats.state_name != &"FETCH_SUPPLY":
+		agent.target_drop = null
+
+
+static func _decide_survivor(agent: Agent, ctx: Dictionary) -> void:
 	var town: TownMap = ctx.get("town", null) as TownMap
 	var grid: SpatialGrid = ctx.get("grid", null) as SpatialGrid
 	var sound: SoundManager = ctx.get("sound", null) as SoundManager
@@ -117,10 +125,62 @@ static func decide(agent: Agent, ctx: Dictionary) -> void:
 		_flee_to_shelter(agent, town, sound, rng, noise_mult, null, visible_zombies, evacuated_building)
 		return
 
+	var was_fetching: bool = agent.stats.state_name == &"FETCH_SUPPLY"
+	if _fetch_supplies(agent, town, ctx.get("supplies", null) as SupplyManager):
+		return
+
 	agent.target_building = null
 	agent.stats.state_name = &"IDLE_WANDER"
+	if was_fetching:
+		agent.path = PackedVector2Array()
+		agent.path_index = 0
 	if agent.path.is_empty() or agent.path_index >= agent.path.size():
 		_pick_wander_path(agent, town, grid, rng)
+
+
+## Walks to (or uses) a nearby crate the survivor has a use for; false when there is none to go after.
+static func _fetch_supplies(agent: Agent, town: TownMap, supplies: SupplyManager) -> bool:
+	if supplies == null:
+		return false
+	# A crate can be emptied, evicted, or cleared at any time, so check before touching it.
+	var drop: SupplyDrop = null
+	if is_instance_valid(agent.target_drop):
+		if agent.target_drop in supplies.drops and agent.target_drop.is_useful_for(agent.stats):
+			drop = agent.target_drop
+	if drop == null:
+		drop = supplies.nearest_useful(agent, FETCH_RADIUS_PX)
+	if drop == null:
+		return false
+
+	if agent.position.distance_to(drop.position) <= PICKUP_RADIUS_PX:
+		drop.use_by(agent)
+		if drop.uses_left <= 0:
+			supplies.remove_drop(drop)
+		agent.path = PackedVector2Array()
+		agent.path_index = 0
+		agent.stats.state_name = &"IDLE_WANDER"
+		return true
+
+	var same_target: bool = is_instance_valid(agent.target_drop) and agent.target_drop == drop
+	var need_path: bool = (
+		not same_target
+		or agent.stats.state_name != &"FETCH_SUPPLY"
+		or agent.path.is_empty()
+		or agent.path_index >= agent.path.size()
+	)
+	if need_path:
+		if town == null:
+			return false
+		var path: PackedVector2Array = town.nav_grid.find_world_path(agent.position, drop.position, false)
+		if path.is_empty():
+			return false
+		agent.path = path
+		agent.path_index = 0
+
+	agent.target_building = null
+	agent.target_drop = drop
+	agent.stats.state_name = &"FETCH_SUPPLY"
+	return true
 
 
 ## Returns the nearest enterable BuildingZone without any visible living zombie inside, or null if none exists.

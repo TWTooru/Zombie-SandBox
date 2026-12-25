@@ -11,6 +11,7 @@ var spatial_grid: SpatialGrid = null
 var sound_manager: SoundManager = null
 var sound_wave_renderer: SoundWaveRenderer = null
 var ai_scheduler: AIScheduler = null
+var supply_manager: SupplyManager = null
 var clock: SimulationClock = null
 var day_night_cycle: DayNightCycle = null
 var evolution_manager: EvolutionManager = null
@@ -86,6 +87,11 @@ func _build_subtree() -> void:
 	sound_wave_renderer.z_index = 5
 	sound_wave_renderer.sound_manager = sound_manager
 	add_child(sound_wave_renderer)
+
+	supply_manager = SupplyManager.new()
+	supply_manager.name = "SupplyManager"
+	supply_manager.z_index = 3
+	add_child(supply_manager)
 
 	_agents_container = Node2D.new()
 	_agents_container.name = "AgentsContainer"
@@ -178,6 +184,7 @@ func start_new_simulation() -> void:
 	spatial_grid.clear()
 	ai_scheduler.clear()
 	sound_manager.clear()
+	supply_manager.clear()
 	clock.reset()
 	evolution_manager.reset()
 	dead_count = 0
@@ -258,6 +265,7 @@ func step_frame(real_delta: float) -> void:
 			"rng": _rng,
 			"active_mutation": evolution_manager.pick_mutation_for_new_zombie(_rng),
 			"long_term_scale": evolution_manager.long_term_scale,
+			"supplies": supply_manager,
 		}
 		var dead_agents: Array[Agent] = ai_scheduler.step_simulation(sim_seconds_delta, sim_hours_delta, ctx)
 		for dead_agent: Agent in dead_agents:

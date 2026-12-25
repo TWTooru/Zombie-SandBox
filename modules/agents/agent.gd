@@ -11,6 +11,7 @@ var path: PackedVector2Array = PackedVector2Array()
 var path_index: int = 0
 var current_building: RefCounted = null
 var target_building: BuildingZone = null
+var target_drop: SupplyDrop = null
 var attack_cooldown: float = 0.0
 var reload_accum: float = 0.0
 var cached_goal_tile: Vector2i = Vector2i(-1, -1)
@@ -31,10 +32,21 @@ func setup(id: int, initial_role: int, rng: RandomNumberGenerator) -> void:
 	path_index = 0
 	current_building = null
 	target_building = null
+	target_drop = null
 	attack_cooldown = 0.0
 	reload_accum = 0.0
 	cached_goal_tile = Vector2i(-1, -1)
 	cached_goal_state = &""
+	if visual != null:
+		visual.refresh_appearance(stats)
+
+
+## Hands the survivor a loaded weapon; a civilian becomes an armed survivor.
+func arm() -> void:
+	if stats.role == AgentStats.Role.ZOMBIE:
+		return
+	stats.role = AgentStats.Role.ARMED
+	stats.ammo = stats.max_ammo
 	if visual != null:
 		visual.refresh_appearance(stats)
 
@@ -87,6 +99,7 @@ func tick_conversion(sim_hours_delta: float, spawn_mutation: int, long_term_scal
 		stats.ammo = 0
 		stats.apply_mutation(spawn_mutation, long_term_scale)
 		target_building = null
+		target_drop = null
 		cached_goal_tile = Vector2i(-1, -1)
 		cached_goal_state = &""
 		stats.state_name = &"IDLE_WANDER"
