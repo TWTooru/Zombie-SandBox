@@ -362,5 +362,7 @@ runner.assert_eq(infected_wounded.stats.is_infected, true, "medicine never cures
 | 時點 | avg_ms | p95_ms | 備註 |
 |---|---|---|---|
 | Task 2 完成 | 4.900 | 7.035 | 450 人、10 倍速、600 幀，headless，三次中位數 |
-| Task 7 完成 | | | |
-| 不出手的一局 | — | — | 結局在第 __ 天 |
+| Task 7 完成 | 5.046 | 7.276 | 同上；比 Task 2 多約 3% |
+| 不出手的一局 | — | — | 結局在第 22 天（殭屍勝，累積死亡 145），10 倍速、預設參數，無錯誤 |
+
+網頁版（Task 7 Step 5）：未驗證。匯出範本下載不穩定，使用者決定跳過；`build/web/` 沒有重新匯出。
