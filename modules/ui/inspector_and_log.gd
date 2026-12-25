@@ -36,6 +36,7 @@ var _log_text: RichTextLabel = null
 
 var _inspected_agent: Node2D = null
 var _log_entries: Array[String] = []
+var _log_keys: Array[String] = []
 var _built: bool = false
 
 
@@ -168,17 +169,34 @@ func refresh_inspected_agent() -> void:
 
 ## Appends a timestamped milestone or event string to the scrolling event log.
 func append_log(entry: String) -> void:
+	_add_entry("", entry)
+
+
+## Rewrites the line previously logged under key, or appends one when there is none.
+func upsert_log(key: String, entry: String) -> void:
+	var index: int = _log_keys.rfind(key)
+	if index < 0 or entry.is_empty():
+		_add_entry(key, entry)
+		return
+	_log_entries[index] = entry
+	_log_text.text = "\n".join(_log_entries)
+
+
+func _add_entry(key: String, entry: String) -> void:
 	if entry.is_empty():
 		return
 	_log_entries.append(entry)
+	_log_keys.append(key)
 	while _log_entries.size() > MAX_LOG_ENTRIES:
 		_log_entries.remove_at(0)
+		_log_keys.remove_at(0)
 	_log_text.text = "\n".join(_log_entries)
 
 
 ## Clears all entries from the event log.
 func clear_log() -> void:
 	_log_entries.clear()
+	_log_keys.clear()
 	_log_text.text = ""
 
 

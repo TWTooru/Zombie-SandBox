@@ -3,7 +3,8 @@ extends Node2D
 
 ## Main simulation scene controller assembling world, sound, agents, AI, timeline, camera, and UI.
 
-const PICK_RADIUS_PX: float = 14.0
+const PICK_RADIUS_SCREEN_PX: float = 14.0
+const MIN_PICK_RADIUS_PX: float = 8.0
 const CHART_SAMPLE_INTERVAL_HOURS: int = 4
 
 var town_map: TownMap = null
@@ -12,6 +13,9 @@ var sound_manager: SoundManager = null
 var sound_wave_renderer: SoundWaveRenderer = null
 var ai_scheduler: AIScheduler = null
 var supply_manager: SupplyManager = null
+var god_powers: GodPowers = null
+var god_toolbar: GodToolbar = null
+var god_cursor: GodCursor = null
 var clock: SimulationClock = null
 var day_night_cycle: DayNightCycle = null
 var evolution_manager: EvolutionManager = null
@@ -28,6 +32,7 @@ var _agents_container: Node2D = null
 var _ui_layer: CanvasLayer = null
 var _ui_root: Control = null
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var _next_agent_id: int = 1
 var _tileset_texture: Texture2D = null
 var _built: bool = false
 var _signals_connected: bool = false
@@ -48,19 +53,100 @@ func _exit_tree() -> void:
 
 func _process(delta: float) -> void:
 	step_frame(minf(delta, 0.1))
+	_update_god_cursor()
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
-			var picked: Agent = pick_agent_at_world_pos(get_global_mouse_position())
-			var bus := _get_sim_events()
-			if bus != null:
-				bus.agent_selected.emit(picked)
-			var vp := get_viewport()
-			if vp != null:
-				vp.set_input_as_handled()
+			if god_toolbar.selected == GodPowers.Power.OBSERVE:
+				var bus := _get_sim_events()
+				if bus != null:
+					bus.agent_selected.emit(pick_agent_at_world_pos(get_global_mouse_position()))
+			else:
+				cast_at(get_global_mouse_position())
+			_mark_input_handled()
+	elif event is InputEventKey and event.is_pressed() and not event.is_echo():
+		var keycode: Key = (event as InputEventKey).keycode
+		if keycode >= KEY_1 and keycode <= KEY_9:
+			god_toolbar.select(keycode - KEY_1)
+			_mark_input_handled()
+		elif keycode == KEY_ESCAPE:
+			god_toolbar.select(GodPowers.Power.OBSERVE)
+			_mark_input_handled()
+
+
+## Uses the selected god power at world_pos; works whether or not the simulation is paused.
+func cast_at(world_pos: Vector2) -> void:
+	var power: int = god_toolbar.selected
+	if power == GodPowers.Power.OBSERVE:
+		return
+	var time_text: String = clock.get_formatted_time()
+	var result: Dictionary = god_powers.cast(power, world_pos, get_pick_radius(), _get_sim_config(), time_text, _rng)
+	_remove_dead(ai_scheduler.collect_dead(spatial_grid))
+	if not String(result["text"]).is_empty():
+		inspector_and_log.upsert_log(result["log_key"], "[%s] %s" % [time_text, result["text"]])
+	_update_hud(get_population_counts(), DayNightCycle.is_night_hour(clock.current_hour))
+
+
+## World-space click tolerance: a fixed size on screen, never tighter than half a sprite.
+func get_pick_radius() -> float:
+	return maxf(MIN_PICK_RADIUS_PX, PICK_RADIUS_SCREEN_PX / maxf(camera.zoom.x, 0.001))
+
+
+func _update_god_cursor() -> void:
+	var power: int = god_toolbar.selected
+	var vp := get_viewport()
+	if power == GodPowers.Power.OBSERVE or vp == null or vp.gui_get_hovered_control() != null:
+		god_cursor.hide_target()
+		return
+	god_cursor.show_target(power, god_powers.resolve_target(power, get_global_mouse_position(), get_pick_radius(), _get_sim_config()))
+
+
+func _mark_input_handled() -> void:
+	var vp := get_viewport()
+	if vp != null:
+		vp.set_input_as_handled()
+
+
+func _spawn_survivor(world_pos: Vector2, role: int) -> Agent:
+	var agent := _spawn_single_agent(_next_agent_id, role, world_pos, _get_sim_events())
+	_next_agent_id += 1
+	_register_indoor_spawn(agent, null)
+	return agent
+
+
+## Everyone still on the field: the living, the turning, and the dead who walk.
+func _count_population() -> int:
+	var counts: Dictionary = get_population_counts()
+	return int(counts["humans"]) + int(counts["zombies"]) + int(counts["converting"])
+
+
+func _remove_dead(dead_agents: Array[Agent]) -> void:
+	for dead_agent: Agent in dead_agents:
+		dead_count += 1
+		agents.erase(dead_agent)
+		if is_instance_valid(dead_agent):
+			if camera.followed_agent == dead_agent:
+				camera.clear_follow()
+			if debug_overlay.selected_agent == dead_agent:
+				debug_overlay.selected_agent = null
+			if dead_agent.get_parent() == _agents_container:
+				_agents_container.remove_child(dead_agent)
+			dead_agent.queue_free()
+	inspector_and_log.refresh_inspected_agent()
+
+
+func _update_hud(counts: Dictionary, is_night: bool) -> void:
+	hud.update_status(
+		clock.get_formatted_time(),
+		is_night,
+		int(counts["humans"]),
+		int(counts["armed"]),
+		int(counts["zombies"]),
+		dead_count
+	)
 
 
 func _build_subtree() -> void:
@@ -92,6 +178,11 @@ func _build_subtree() -> void:
 	supply_manager.name = "SupplyManager"
 	supply_manager.z_index = 3
 	add_child(supply_manager)
+
+	god_cursor = GodCursor.new()
+	god_cursor.name = "GodCursor"
+	god_cursor.z_index = 15
+	add_child(god_cursor)
 
 	_agents_container = Node2D.new()
 	_agents_container.name = "AgentsContainer"
@@ -171,6 +262,18 @@ func _build_subtree() -> void:
 	inspector_and_log.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	right_sidebar.add_child(inspector_and_log)
 
+	god_toolbar = GodToolbar.new()
+	god_toolbar.name = "GodToolbar"
+	god_toolbar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	god_toolbar.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	god_toolbar.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	god_toolbar.offset_top = -8.0
+	god_toolbar.offset_bottom = -8.0
+	_ui_root.add_child(god_toolbar)
+
+	god_powers = GodPowers.new()
+	god_powers.setup(town_map, spatial_grid, sound_manager, supply_manager, _spawn_survivor, _count_population)
+
 
 ## Resets all subsystems, regenerates the town, and spawns a fresh population from SimConfig.
 func start_new_simulation() -> void:
@@ -185,6 +288,10 @@ func start_new_simulation() -> void:
 	ai_scheduler.clear()
 	sound_manager.clear()
 	supply_manager.clear()
+	god_powers.reset()
+	god_toolbar.select(GodPowers.Power.OBSERVE)
+	god_cursor.hide_target()
+	_next_agent_id = 1
 	clock.reset()
 	evolution_manager.reset()
 	dead_count = 0
@@ -267,14 +374,7 @@ func step_frame(real_delta: float) -> void:
 			"long_term_scale": evolution_manager.long_term_scale,
 			"supplies": supply_manager,
 		}
-		var dead_agents: Array[Agent] = ai_scheduler.step_simulation(sim_seconds_delta, sim_hours_delta, ctx)
-		for dead_agent: Agent in dead_agents:
-			dead_count += 1
-			agents.erase(dead_agent)
-			if is_instance_valid(dead_agent):
-				if dead_agent.get_parent() == _agents_container:
-					_agents_container.remove_child(dead_agent)
-				dead_agent.queue_free()
+		_remove_dead(ai_scheduler.step_simulation(sim_seconds_delta, sim_hours_delta, ctx))
 
 	var is_sim_running: bool = sim_speed > 0.0
 	_update_agent_visuals(real_delta, is_sim_running)
@@ -292,17 +392,14 @@ func step_frame(real_delta: float) -> void:
 			summary = "第 %d 天全鎮淪陷！所有人類皆已陣亡或轉化（累積死亡 %d）" % [clock.current_day, dead_count]
 		else:
 			summary = "第 %d 天疫情肅清！剩餘 %d 名倖存者守住城鎮（累積死亡 %d）" % [clock.current_day, int(counts["humans"]), dead_count]
+		if god_powers.intervention_count == 0:
+			summary += " 你從未出手"
+		else:
+			summary += " 你出手 %d 次" % god_powers.intervention_count
 		hud.show_outcome_banner(summary)
 		inspector_and_log.append_log("[%s] %s" % [clock.get_formatted_time(), summary])
 
-	hud.update_status(
-		clock.get_formatted_time(),
-		is_night,
-		int(counts["humans"]),
-		int(counts["armed"]),
-		int(counts["zombies"]),
-		dead_count
-	)
+	_update_hud(counts, is_night)
 	inspector_and_log.refresh_inspected_agent()
 
 
@@ -339,9 +436,10 @@ func get_population_counts() -> Dictionary:
 func pick_agent_at_world_pos(world_pos: Vector2) -> Agent:
 	if spatial_grid == null:
 		return null
-	var candidates: Array[Node2D] = spatial_grid.query_radius(world_pos, PICK_RADIUS_PX, -1)
+	var radius: float = get_pick_radius()
+	var candidates: Array[Node2D] = spatial_grid.query_radius(world_pos, radius, -1)
 	var best: Agent = null
-	var best_dist_sq: float = PICK_RADIUS_PX * PICK_RADIUS_PX
+	var best_dist_sq: float = radius * radius
 	for node: Node2D in candidates:
 		if node == null or not is_instance_valid(node) or node.is_queued_for_deletion() or not (node is Agent):
 			continue
@@ -393,7 +491,6 @@ func _spawn_initial_population(cfg: SimConfigNode) -> void:
 		else:
 			city_houses.append(house)
 
-	var next_id: int = 1
 	var bus := _get_sim_events()
 	var outbreak: Array[BuildingZone] = []
 	if spawn_mode == SimConfigNode.SpawnMode.HOSPITAL:
@@ -407,8 +504,8 @@ func _spawn_initial_population(cfg: SimConfigNode) -> void:
 			spawn_pos = outbreak[i % outbreak.size()].random_interior_world_pos(_rng, TownMap.TILE_SIZE)
 		else:
 			spawn_pos = town_map.random_road_or_open_pos(_rng)
-		_spawn_single_agent(next_id, AgentStats.Role.ZOMBIE, spawn_pos, bus)
-		next_id += 1
+		_spawn_single_agent(_next_agent_id, AgentStats.Role.ZOMBIE, spawn_pos, bus)
+		_next_agent_id += 1
 
 	for i: int in range(armed_count):
 		var spawn_pos: Vector2
@@ -425,9 +522,9 @@ func _spawn_initial_population(cfg: SimConfigNode) -> void:
 			spawn_pos = _street_pos_outside(hubs[0] if _rng.randf() < 0.5 else markets[0])
 		else:
 			spawn_pos = town_map.random_road_or_open_pos(_rng)
-		var armed_agent := _spawn_single_agent(next_id, AgentStats.Role.ARMED, spawn_pos, bus)
+		var armed_agent := _spawn_single_agent(_next_agent_id, AgentStats.Role.ARMED, spawn_pos, bus)
 		_register_indoor_spawn(armed_agent, spawn_building)
-		next_id += 1
+		_next_agent_id += 1
 
 	# Cumulative shares of the civilian population; the remainder starts outdoors.
 	var shares: Array = [
@@ -451,9 +548,9 @@ func _spawn_initial_population(cfg: SimConfigNode) -> void:
 			if spawn_building != null
 			else town_map.random_road_or_open_pos(_rng)
 		)
-		var civ_agent := _spawn_single_agent(next_id, AgentStats.Role.CIVILIAN, spawn_pos, bus)
+		var civ_agent := _spawn_single_agent(_next_agent_id, AgentStats.Role.CIVILIAN, spawn_pos, bus)
 		_register_indoor_spawn(civ_agent, spawn_building)
-		next_id += 1
+		_next_agent_id += 1
 
 
 ## A walkable spot on the street just outside a building's door.

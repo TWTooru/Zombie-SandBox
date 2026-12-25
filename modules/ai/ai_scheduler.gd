@@ -130,6 +130,13 @@ func step_simulation(sim_seconds_delta: float, sim_hours_delta: float, ctx: Dict
 	return dead_agents
 
 
+## Unregisters and returns everyone who has died, for deaths that happen outside a simulation step.
+func collect_dead(grid: SpatialGrid) -> Array[Agent]:
+	var dead_agents: Array[Agent] = []
+	_collect_dead_and_prune(dead_agents, grid)
+	return dead_agents
+
+
 func _collect_dead_and_prune(dead_agents: Array[Agent], grid: SpatialGrid) -> void:
 	for i: int in range(_agents.size() - 1, -1, -1):
 		var agent: Agent = _agents[i]

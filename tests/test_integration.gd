@@ -75,6 +75,7 @@ func run(runner: Node) -> bool:
 	_test_regional_start(runner, packed)
 	_test_world_outlives_outcome(runner, packed)
 	_test_crates_in_main_scene(runner, packed)
+	await _test_god_wiring(runner, packed)
 	SimConfig.reset_to_defaults()
 	return true
 
@@ -156,4 +157,146 @@ func _test_crates_in_main_scene(runner: Node, packed: PackedScene) -> void:
 	runner.assert_eq(civ.stats.role, AgentStats.Role.ARMED, "a survivor in the main scene fetches a crate")
 	sim.start_new_simulation()
 	runner.assert_eq(sim.supply_manager.drops.size(), 0, "restart removes crates")
+	sim.free()
+
+
+func _paused_sim(runner: Node, packed: PackedScene) -> MainSimulation:
+	SimConfig.reset_to_defaults()
+	SimConfig.initial_population = 60
+	SimConfig.sim_speed = 0.0
+	var sim: MainSimulation = packed.instantiate()
+	runner.add_child(sim)
+	return sim
+
+
+## A street position with nobody inside a strike radius.
+func _empty_spot(sim: MainSimulation) -> Vector2:
+	for x in range(84, 180):
+		var spot: Vector2 = sim.town_map.nav_grid.tile_to_world(Vector2i(x, 47))
+		if sim.spatial_grid.query_radius(spot, 80.0).is_empty():
+			return spot
+	return Vector2.ZERO
+
+
+func _isolated_civilian(sim: MainSimulation) -> Agent:
+	var spot: Vector2 = _empty_spot(sim)
+	for a: Agent in sim.agents:
+		if a.stats.role == AgentStats.Role.CIVILIAN and a.current_building == null:
+			a.position = spot
+			sim.spatial_grid.move(a, spot)
+			return a
+	return null
+
+
+func _key(sim: MainSimulation, keycode: Key, echo: bool = false) -> void:
+	var event := InputEventKey.new()
+	event.keycode = keycode
+	event.pressed = true
+	event.echo = echo
+	sim._unhandled_input(event)
+
+
+func _kill_humans(sim: MainSimulation) -> void:
+	for a: Agent in sim.agents:
+		if a.stats.role != AgentStats.Role.ZOMBIE:
+			a.stats.hp = 0.0
+	sim.step_frame(0.1)
+
+
+func _test_god_wiring(runner: Node, packed: PackedScene) -> void:
+	# lightning works while paused, and smiting the watched agent is safe
+	var sim := _paused_sim(runner, packed)
+	var victim: Agent = _isolated_civilian(sim)
+	SimEvents.agent_selected.emit(victim)
+	sim.camera.follow_agent(victim)
+	sim.god_toolbar.select(GodPowers.Power.LIGHTNING)
+	sim.cast_at(victim.position)
+	runner.assert_true(not (victim in sim.agents), "lightning works while paused: the body is gone")
+	runner.assert_eq(sim.dead_count, 1, "lightning works while paused: the death is counted")
+	runner.assert_true(sim.hud._counts_label.text.contains("死亡: 1"), "lightning works while paused: the HUD updates")
+	await runner.get_tree().process_frame
+	sim.step_frame(0.1)
+	runner.assert_eq(sim.inspector_and_log.get_inspector_title(), "尚未選取個體", "smiting the watched agent is safe: card cleared")
+	runner.assert_true(sim.camera.followed_agent == null, "smiting the watched agent is safe: camera released")
+	runner.assert_true(sim.inspector_and_log._log_text.text.contains("神蹟：落雷擊中"), "the cast is written to the log")
+	var lines: int = sim.inspector_and_log.get_log_count()
+	sim.cast_at(_empty_spot(sim))
+	sim.cast_at(_empty_spot(sim))
+	runner.assert_eq(sim.inspector_and_log.get_log_count(), lines, "repeat casts share one log line")
+	runner.assert_true(sim.inspector_and_log._log_text.text.contains("（3 次）"), "the shared line shows all three casts")
+
+	# observe mode only inspects
+	sim.god_toolbar.select(GodPowers.Power.OBSERVE)
+	var before: int = sim.agents.size()
+	var casts: int = sim.god_powers.intervention_count
+	sim.cast_at(sim.agents[0].position)
+	runner.assert_eq(sim.agents.size(), before, "observe mode only inspects: nobody changes")
+	runner.assert_eq(sim.god_powers.intervention_count, casts, "observe mode only inspects: nothing counted")
+
+	# number keys and Esc switch tools
+	_key(sim, KEY_3)
+	runner.assert_eq(sim.god_toolbar.selected, GodPowers.Power.LIGHTNING, "key 3 selects lightning")
+	_key(sim, KEY_9, true)
+	runner.assert_eq(sim.god_toolbar.selected, GodPowers.Power.LIGHTNING, "held keys do not repeat")
+	sim._process(0.0)
+	runner.assert_true(sim.god_cursor.visible, "cursor follows an armed tool")
+	_key(sim, KEY_ESCAPE)
+	runner.assert_eq(sim.god_toolbar.selected, GodPowers.Power.OBSERVE, "Esc returns to observe")
+	sim._process(0.0)
+	runner.assert_true(not sim.god_cursor.visible, "cursor hides in observe mode")
+
+	# pick radius is 14 screen px
+	sim.camera.set_zoom_level(0.2)
+	runner.assert_true(is_equal_approx(sim.get_pick_radius(), 70.0), "pick radius is 14 screen px at 0.20x")
+	var lone: Agent = _isolated_civilian(sim)
+	runner.assert_eq(sim.pick_agent_at_world_pos(lone.position + Vector2(50.0, 0.0)), lone, "observe picking widens when zoomed out")
+	sim.camera.set_zoom_level(3.2)
+	runner.assert_true(is_equal_approx(sim.get_pick_radius(), 8.0), "pick radius never drops below half a sprite")
+
+	# sent survivors shelter indoors
+	var house: BuildingZone = sim.town_map.get_buildings_by_type(BuildingZone.BuildingType.HOUSE)[0]
+	house.max_occupants = house.occupants.size() + 3
+	var existing: Array[Agent] = sim.agents.duplicate()
+	var highest_id: int = 0
+	for a: Agent in existing:
+		highest_id = maxi(highest_id, a.stats.agent_id)
+	sim.god_toolbar.select(GodPowers.Power.SEND_SURVIVORS)
+	sim.cast_at(house.world_rect.get_center())
+	var sheltered := 0
+	var newcomers := 0
+	var ids_are_new := true
+	for a: Agent in sim.agents:
+		if a in existing:
+			continue
+		newcomers += 1
+		ids_are_new = ids_are_new and a.stats.agent_id > highest_id
+		if a.stats.state_name == &"SHELTERED" and a.current_building == house:
+			sheltered += 1
+	runner.assert_eq(newcomers, 10, "ten survivors arrive")
+	runner.assert_true(ids_are_new, "newcomers get fresh ids")
+	runner.assert_eq(sheltered, 3, "sent survivors shelter indoors up to capacity")
+	runner.assert_eq(house.occupants.size(), house.max_occupants, "the building is not overfilled")
+
+	# reset clears god state
+	sim.god_toolbar.select(GodPowers.Power.WEAPON_DROP)
+	sim.cast_at(_empty_spot(sim))
+	sim.god_toolbar.select(GodPowers.Power.LIGHTNING)
+	sim.start_new_simulation()
+	runner.assert_eq(sim.supply_manager.drops.size(), 0, "reset clears god state: crates")
+	runner.assert_eq(sim.god_powers.intervention_count, 0, "reset clears god state: count")
+	runner.assert_eq(sim.god_toolbar.selected, GodPowers.Power.OBSERVE, "reset clears god state: tool")
+	sim.free()
+
+	# outcome reports interventions, and returns after a revival
+	sim = _paused_sim(runner, packed)
+	_kill_humans(sim)
+	runner.assert_true(sim.hud.get_outcome_text().contains("你從未出手"), "outcome says when the player never acted")
+	sim.hud.hide_outcome_banner()
+	sim.god_toolbar.select(GodPowers.Power.SEND_SURVIVORS)
+	sim.cast_at(_empty_spot(sim))
+	sim.god_toolbar.select(GodPowers.Power.SOUND)
+	sim.cast_at(_empty_spot(sim))
+	sim.step_frame(0.1)
+	_kill_humans(sim)
+	runner.assert_true(sim.hud.get_outcome_text().contains("你出手 2 次"), "revival after extinction: the banner returns with the count")
 	sim.free()
