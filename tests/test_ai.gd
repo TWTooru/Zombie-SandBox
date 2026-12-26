@@ -250,6 +250,9 @@ func run(runner: Node) -> bool:
 	outdoor_armed.stats.nerve = 0.95
 	outdoor_armed.position = occ_house.get_outside_door_world_pos(TownMap.TILE_SIZE)
 	grid.insert(outdoor_armed, outdoor_armed.position)
+	# Zombies left wandering by earlier scenes are not part of this one.
+	for stray: Node2D in grid.query_radius(outdoor_armed.position, 400.0, AgentStats.Role.ZOMBIE):
+		grid.remove(stray)
 
 	var indoor_z := Agent.new()
 	indoor_z.setup(18, AgentStats.Role.ZOMBIE, rng)

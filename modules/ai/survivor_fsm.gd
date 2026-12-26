@@ -13,6 +13,10 @@ const PANIC_NERVE_THRESHOLD: float = 0.45
 const GROUP_TRUST_THRESHOLD: float = 0.6
 const FETCH_RADIUS_PX: float = 240.0
 const PICKUP_RADIUS_PX: float = 16.0
+## A route may not pass this close to a zombie.
+const ROUTE_BERTH_PX: float = 32.0
+## Shelters tried, nearest first, before giving up on getting indoors.
+const ROUTE_TRIES: int = 3
 
 
 ## Evaluates and updates the survivor's AI state, combat actions, and target path.
@@ -372,44 +376,87 @@ static func _flee_to_shelter(
 		return
 
 	# Someone already past a door is safest staying in, whatever stands outside it.
+	var rejected: Array[BuildingZone] = []
 	var door_filter := func(b: BuildingZone) -> bool:
+		if b in rejected:
+			return false
 		return b.world_rect.has_point(agent.position) or is_door_reachable_first(agent, b, threats, is_night, zombie_speed_mult)
-	var shelter: BuildingZone = _find_safe_shelter_from_zombies(agent.position, town, visible_zombies, excluded_building, door_filter)
-	if shelter == null:
-		agent.target_building = null
-		_flee_outdoors_away_from_threat(agent, town, threats, excluded_building, rng)
-		return
 
-	agent.target_building = shelter
-	var past_door: bool = (
-		shelter.world_rect.has_point(agent.position)
-		and town.nav_grid.world_to_tile(agent.position) != shelter.door_tile
-	)
-	if past_door and shelter.enter(agent):
-		agent.current_building = shelter
-		agent.target_building = null
-		agent.stats.state_name = &"SHELTERED"
-		agent.path = PackedVector2Array()
-		agent.path_index = 0
-		return
+	for _attempt: int in range(ROUTE_TRIES):
+		var shelter: BuildingZone = _find_safe_shelter_from_zombies(agent.position, town, visible_zombies, excluded_building, door_filter)
+		if shelter == null:
+			break
+		var past_door: bool = (
+			shelter.world_rect.has_point(agent.position)
+			and town.nav_grid.world_to_tile(agent.position) != shelter.door_tile
+		)
+		if past_door and shelter.enter(agent):
+			agent.current_building = shelter
+			agent.target_building = null
+			agent.stats.state_name = &"SHELTERED"
+			agent.path = PackedVector2Array()
+			agent.path_index = 0
+			return
 
-	var need_new_path: bool = agent.path.is_empty() or agent.path_index >= agent.path.size()
-	if not need_new_path:
-		var end_pt: Vector2 = agent.path[agent.path.size() - 1]
-		if not shelter.world_rect.has_point(end_pt):
-			need_new_path = true
+		# Keep to the path already chosen while it still leads there safely.
+		if agent.path_index < agent.path.size() and shelter.world_rect.has_point(agent.path[agent.path.size() - 1]) \
+				and is_route_safe(agent, agent.path, agent.path_index, threats, is_night, zombie_speed_mult):
+			agent.target_building = shelter
+			return
 
-	if need_new_path:
 		var interior_pos: Vector2 = (
 			shelter.random_interior_world_pos(rng, TownMap.TILE_SIZE)
 			if rng != null
 			else shelter.door_world_pos
 		)
-		var computed: PackedVector2Array = town.nav_grid.find_world_path(agent.position, interior_pos, false)
+		var computed: PackedVector2Array = _escape_path(town, agent.position, interior_pos)
 		if computed.is_empty():
 			computed = PackedVector2Array([shelter.door_world_pos, interior_pos])
-		agent.path = computed
-		agent.path_index = 0
+		if past_door or is_route_safe(agent, computed, 0, threats, is_night, zombie_speed_mult):
+			agent.target_building = shelter
+			agent.path = computed
+			agent.path_index = 0
+			return
+		rejected.append(shelter)
+
+	agent.target_building = null
+	_flee_outdoors_away_from_threat(agent, town, threats, excluded_building, rng, is_night, zombie_speed_mult)
+
+
+## A path that does not start by going back to the middle of the tile the runner is already on.
+static func _escape_path(town: TownMap, from: Vector2, to: Vector2) -> PackedVector2Array:
+	var path: PackedVector2Array = town.nav_grid.find_world_path(from, to, false)
+	if path.size() >= 2 and (path[0] - from).dot(path[1] - path[0]) < 0.0:
+		path.remove_at(0)
+	return path
+
+
+## False when some zombie could meet the walker on the way, or the way passes right by one.
+static func is_route_safe(
+	agent: Agent,
+	path: PackedVector2Array,
+	from_index: int,
+	threats: Array[Agent],
+	is_night: bool,
+	zombie_speed_mult: float
+) -> bool:
+	if threats.is_empty():
+		return true
+	var own_speed: float = maxf(agent.stats.get_move_speed(is_night, 1.0), 0.001)
+	var walked: float = 0.0
+	var previous: Vector2 = agent.position
+	for i: int in range(from_index, path.size()):
+		walked += previous.distance_to(path[i])
+		previous = path[i]
+		for z: Agent in threats:
+			if not _is_living_zombie(z):
+				continue
+			var gap: float = z.position.distance_to(path[i])
+			if gap < ROUTE_BERTH_PX and gap < z.position.distance_to(agent.position):
+				return false
+			if gap / maxf(z.stats.get_move_speed(is_night, zombie_speed_mult), 0.001) <= walked / own_speed:
+				return false
+	return true
 
 
 static func _flee_outdoors_away_from_threat(
@@ -417,7 +464,9 @@ static func _flee_outdoors_away_from_threat(
 	town: TownMap,
 	threats: Array[Agent],
 	excluded_building: BuildingZone,
-	rng: RandomNumberGenerator
+	rng: RandomNumberGenerator,
+	is_night: bool = false,
+	zombie_speed_mult: float = 1.0
 ) -> void:
 	if town == null:
 		return
@@ -461,6 +510,7 @@ static func _flee_outdoors_away_from_threat(
 			-base_dir,
 		]
 		var gap: float = agent.position.distance_to(nearest.position)
+		var fallback := PackedVector2Array()
 		for dir: Vector2 in candidate_dirs:
 			var dest: Vector2 = town.nav_grid.clamp_to_walkable(
 				agent.position + dir * FLEE_FALLBACK_DISTANCE_PX,
@@ -468,10 +518,20 @@ static func _flee_outdoors_away_from_threat(
 				false
 			)
 			if dest.distance_squared_to(agent.position) > 4.0 and dest.distance_to(nearest.position) >= gap:
-				var computed: PackedVector2Array = town.nav_grid.find_world_path(agent.position, dest, false)
-				agent.path = computed if not computed.is_empty() else PackedVector2Array([dest])
-				agent.path_index = 0
-				return
+				var computed: PackedVector2Array = _escape_path(town, agent.position, dest)
+				if computed.is_empty():
+					computed = PackedVector2Array([dest])
+				if is_route_safe(agent, computed, 0, threats, is_night, zombie_speed_mult):
+					agent.path = computed
+					agent.path_index = 0
+					return
+				if fallback.is_empty():
+					fallback = computed
+		# Cornered: run the best direction even though the way is not clear.
+		if not fallback.is_empty():
+			agent.path = fallback
+			agent.path_index = 0
+			return
 
 	if agent.path.is_empty() or agent.path_index >= agent.path.size():
 		var r: RandomNumberGenerator = rng if rng != null else RandomNumberGenerator.new()
