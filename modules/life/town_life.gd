@@ -21,6 +21,7 @@ var score_noise: float = LifeRules.SCORE_NOISE
 var now: float = 0.0
 ## True once the opening friendships have been made.
 var bonded: bool = false
+var raid_board: RaidBoard = RaidBoard.new(self)
 
 var _households: Dictionary = {}
 var _starved_today: Dictionary = {}
@@ -52,6 +53,7 @@ func reset() -> void:
 	_morning_day = -1
 	_council_day = -1
 	bonded = false
+	raid_board.reset()
 	initial_food = 0.0
 	farmed_food = 0.0
 	eaten_food = 0.0
@@ -96,6 +98,7 @@ func leave_home(agent: Agent) -> void:
 
 ## Drops an agent who died or turned: their food goes to the pantry if they fell at home, otherwise it is lost.
 func forget(agent: Agent) -> void:
+	raid_board.forget(agent)
 	var household: Household = household_of(agent.home)
 	var carried: float = agent.stats.carried_food
 	agent.stats.carried_food = 0.0
@@ -236,6 +239,7 @@ func tick(agents: Array[Agent], day_float: float, hours: float, rng: RandomNumbe
 			_council(_council_day, rng)
 		elif due.is_empty() or int(floor(due[0].next_wake)) > _council_day + 1:
 			break
+	raid_board.tick(day_float, rng)
 
 
 ## Empty posts are filled before anyone eats.
@@ -266,6 +270,7 @@ func _open_morning(day: int, rng: RandomNumberGenerator) -> void:
 ## Once everyone has woken: old feelings fade, and who was given less than their housemates is noted.
 func _council(day: int, rng: RandomNumberGenerator) -> void:
 	var morning: float = day + LifeRules.WAKE_TO / 24.0
+	_open_morning(day, rng)
 	for household: Household in _households.values():
 		_fade(household.grudges, SocialRules.GRUDGE_DECAY)
 		_fade(household.favours, SocialRules.FAVOUR_DECAY)
@@ -280,6 +285,11 @@ func _council(day: int, rng: RandomNumberGenerator) -> void:
 				Leadership.add_grievance(resident, SocialRules.GRIEVANCE_UNFAIR, &"unfair")
 		Leadership.try_overthrow(household, self, morning, rng)
 		Leadership.try_exile_for_food(household, self, morning)
+		var mark: BuildingZone = raid_board.considers(household, morning)
+		if mark != null:
+			var raid: RaidBoard.Raid = raid_board.muster(household, mark, morning)
+			if raid != null:
+				_pair_up(raid.party, rng)
 
 
 func _fade(feelings: Dictionary, amount: float) -> void:

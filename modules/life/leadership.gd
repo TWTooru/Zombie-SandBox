@@ -204,6 +204,7 @@ static func _scuffle(household: Household, one: Array[Agent], other: Array[Agent
 
 
 static func _send_away(household: Household, agent: Agent, life: TownLife, why: StringName) -> void:
+	life.raid_board.forget(agent)
 	agent.refused[household.building.building_id] = life.now
 	life.leave_home(agent)
 	agent.left_because = why

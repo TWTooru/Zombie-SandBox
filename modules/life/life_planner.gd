@@ -4,7 +4,7 @@ extends RefCounted
 ## Scores the things a survivor could do next, from their own needs, character, and knowledge.
 ## It only chooses; LifeFSM carries the choice out.
 
-enum Task { WANDER, FETCH_FOOD, FARM, REPAIR, REST, MOVE, ASK_HELP, STEAL }
+enum Task { WANDER, FETCH_FOOD, FARM, REPAIR, REST, MOVE, ASK_HELP, STEAL, RAID }
 
 const DETOUR: float = 1.25
 const WALKING_HOURS_PER_DAY: float = 16.0

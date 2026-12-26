@@ -81,6 +81,7 @@ func run(runner: Node) -> bool:
 	_test_world_outlives_outcome(runner, packed)
 	_test_crates_in_main_scene(runner, packed)
 	await _test_god_wiring(runner, packed)
+	_test_feuds(runner, packed)
 	SimConfig.reset_to_defaults()
 	return true
 
@@ -561,3 +562,55 @@ func _test_god_wiring(runner: Node, packed: PackedScene) -> void:
 	_kill_humans(sim)
 	runner.assert_true(sim.hud.get_outcome_text().contains("你出手 2 次"), "revival after extinction: the banner returns with the count")
 	sim.free()
+
+
+## Raids inside the real scene: restarting, a struck leader, and the same story twice.
+func _test_feuds(runner: Node, packed: PackedScene) -> void:
+	var sim := _fresh_sim(runner, packed)
+	_advance_hours(sim, 24 * 3)
+	var home: Household = null
+	var target: BuildingZone = null
+	for b: BuildingZone in sim.town_map.get_buildings_by_type(BuildingZone.BuildingType.HOUSE):
+		var household: Household = sim.town_life.household_of(b)
+		if household.residents.size() >= 5:
+			home = household
+			break
+	for b: BuildingZone in sim.town_map.get_buildings_by_type(BuildingZone.BuildingType.HOUSE):
+		if b != home.building and sim.town_life.household_of(b).residents.size() >= 2:
+			target = b
+			break
+	for resident: Agent in home.residents:
+		resident.stats.conscience = 0.3
+		resident.stats.nerve = 0.8
+	runner.assert_true(sim.town_life.raid_board.muster(home, target, sim.clock.get_day_float()) != null, "restart mid-raid is safe: a raid is on")
+	_advance_hours(sim, 1)
+	sim.start_new_simulation()
+	runner.assert_true(sim.town_life.raid_board.raids.is_empty() and _humans(sim).all(func(a: Agent) -> bool: return a.raid == null), "restart mid-raid is safe")
+	_advance_hours(sim, 48)
+
+	var boss: Agent = null
+	for b: BuildingZone in sim.town_map.get_buildings_by_type(BuildingZone.BuildingType.HOUSE):
+		var household: Household = sim.town_life.household_of(b)
+		if household.leader != null and household.residents.size() >= 3:
+			home = household
+			boss = household.leader
+			break
+	boss.stats.hp = 100.0
+	sim.god_toolbar.select(GodPowers.Power.LIGHTNING)
+	sim.cast_at(boss.position)
+	_advance_hours(sim, 26)
+	runner.assert_true(home.leader != boss, "striking a leader changes the leader")
+	sim.free()
+
+	var stories: Array = []
+	for _run in range(2):
+		sim = _fresh_sim(runner, packed, 200)
+		var deaths: Dictionary = {}
+		var bus: Node = runner.get_tree().root.get_node(^"SimEvents")
+		var count := func(_agent: Node2D, cause: StringName) -> void: deaths[cause] = int(deaths.get(cause, 0)) + 1
+		bus.agent_died.connect(count)
+		_advance_hours(sim, 24 * 40)
+		stories.append([sim.get_population_counts()["humans"], sim.town_life.total_food(sim.agents), deaths, sim.town_life.raid_board.started])
+		bus.agent_died.disconnect(count)
+		sim.free()
+	runner.assert_eq(stories[0], stories[1], "same seed, same feuds (%s)" % str(stories[0]))

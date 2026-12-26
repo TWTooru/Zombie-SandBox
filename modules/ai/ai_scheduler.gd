@@ -113,7 +113,8 @@ func step_simulation(sim_seconds_delta: float, sim_hours_delta: float, ctx: Dict
 			continue
 		if agent.stats.hp <= 0.0 or agent.stats.is_converting:
 			continue
-		if agent.stats.state_name == &"SHELTERED" or agent.stats.state_name == &"BITE_INFECT" or agent.stats.state_name == &"ATTACK_DOOR":
+		if agent.stats.state_name == &"SHELTERED" or agent.stats.state_name == &"BITE_INFECT" or agent.stats.state_name == &"ATTACK_DOOR" \
+				or agent.stats.state_name == &"FIGHT":
 			continue
 		if agent.path.is_empty() or agent.path_index >= agent.path.size():
 			continue

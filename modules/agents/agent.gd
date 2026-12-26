@@ -33,6 +33,8 @@ var left_because: StringName = &""
 var meal: float = 0.0
 var stolen_day: int = -1
 var half_rations_until: float = 0.0
+## The raid this one is part of, on either side; null otherwise. (RaidBoard.Raid)
+var raid: RefCounted = null
 ## The errand in hand (LifePlanner.Task, -1 for none) and where it leads.
 var task: int = -1
 var task_target: BuildingZone = null
@@ -81,6 +83,7 @@ func setup(id: int, initial_role: int, rng: RandomNumberGenerator) -> void:
 	meal = 0.0
 	stolen_day = -1
 	half_rations_until = 0.0
+	raid = null
 	task = -1
 	task_target = null
 	known_empty = {}

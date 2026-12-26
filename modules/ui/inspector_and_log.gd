@@ -22,6 +22,8 @@ const STATE_LABELS: Dictionary = {
 	&"GO_HOME": "回家",
 	&"ASK_HELP": "去求助",
 	&"STEAL": "摸黑偷糧",
+	&"RAID": "結隊搶糧",
+	&"FIGHT": "打鬥",
 	&"TRAVEL": "趕路",
 	&"HAUL": "帶糧回家",
 	&"WORK_FARM": "耕作",
@@ -38,11 +40,12 @@ const TASK_LABELS: Dictionary = {
 	LifePlanner.Task.MOVE: "搬家",
 	LifePlanner.Task.ASK_HELP: "向鄰居求助",
 	LifePlanner.Task.STEAL: "偷糧",
+	LifePlanner.Task.RAID: "去搶糧",
 }
 
 ## States that say more than the errand in hand.
 const PRESSING_STATES: Array[StringName] = [
-	&"FLEE_TO_SHELTER", &"SHELTERED", &"ENGAGE_COMBAT", &"FETCH_SUPPLY", &"SLEEP", &"CAMP", &"HAUL", &"CONVERTING",
+	&"FLEE_TO_SHELTER", &"SHELTERED", &"ENGAGE_COMBAT", &"FETCH_SUPPLY", &"SLEEP", &"CAMP", &"HAUL", &"CONVERTING", &"RAID", &"FIGHT",
 ]
 
 const MUTATION_LABELS: Dictionary = {

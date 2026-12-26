@@ -17,6 +17,10 @@ static func act(agent: Agent, ctx: Dictionary) -> void:
 	var day_float: float = ctx["day_float"]
 	var hour: int = ctx["hour"]
 
+	# Nothing but a greater danger pulls anyone out of a fight.
+	if agent.raid != null and agent.stats.state_name == &"FIGHT":
+		return
+
 	if agent.home != null and life.is_at_home(agent):
 		life.share_news(agent)
 	var house := agent.current_building as BuildingZone
@@ -61,6 +65,8 @@ static func act(agent: Agent, ctx: Dictionary) -> void:
 			_move_house(agent, life, town, day_float)
 		LifePlanner.Task.STEAL:
 			_steal(agent, life, town, day_float, rng)
+		LifePlanner.Task.RAID:
+			_raid(agent, life, town)
 		_:
 			_wander(agent, town, rng)
 
@@ -72,7 +78,7 @@ static func is_bedtime(agent: Agent, life: TownLife, hour: int) -> bool:
 
 ## Errands that are finished on the road, however late it gets.
 static func _is_travelling(agent: Agent) -> bool:
-	if agent.task in [LifePlanner.Task.FETCH_FOOD, LifePlanner.Task.ASK_HELP, LifePlanner.Task.MOVE, LifePlanner.Task.STEAL]:
+	if agent.task in [LifePlanner.Task.FETCH_FOOD, LifePlanner.Task.ASK_HELP, LifePlanner.Task.MOVE, LifePlanner.Task.STEAL, LifePlanner.Task.RAID]:
 		return true
 	return agent.task == LifePlanner.Task.REST and agent.task_target != agent.home and agent.current_building != agent.task_target
 
@@ -111,6 +117,8 @@ static func _still_possible(agent: Agent, life: TownLife) -> bool:
 			return agent.task_target != null and agent.task_target != agent.home
 		LifePlanner.Task.STEAL:
 			return agent.task_target != null
+		LifePlanner.Task.RAID:
+			return agent.raid != null and agent.home != null
 		LifePlanner.Task.FARM:
 			return agent.home != null and agent.home.building_type == BuildingZone.BuildingType.FARM
 		LifePlanner.Task.REPAIR:
@@ -205,6 +213,27 @@ static func _steal(agent: Agent, life: TownLife, town: TownMap, day_float: float
 	var home: Household = life.household_of(agent.home)
 	life.store_food(home, agent)
 	_finish(agent, life)
+
+
+## Out to the meeting at the door, and back home with whatever was taken.
+static func _raid(agent: Agent, life: TownLife, town: TownMap) -> void:
+	var raid: RaidBoard.Raid = agent.raid
+	if raid.phase != RaidBoard.Phase.RETURNING:
+		var rally: Vector2 = _door_front(town, raid.target)
+		if agent.current_building == null and agent.position.distance_to(rally) <= SocialRules.RALLY_PX:
+			_stop(agent, &"RAID")
+		else:
+			_walk_to(agent, town, rally, &"RAID")
+		return
+	if not _at_door(agent, town, agent.home):
+		_walk_to(agent, town, _door_front(town, agent.home), &"RAID")
+		return
+	var home: Household = life.household_of(agent.home)
+	life.store_food(home, agent)
+	life.share_news(agent)
+	life.raid_board.forget(agent)
+	_finish(agent, life)
+	_stop(agent, &"IDLE_WANDER")
 
 
 static func _farm(agent: Agent, town: TownMap, rng: RandomNumberGenerator) -> void:

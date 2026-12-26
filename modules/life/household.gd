@@ -27,6 +27,7 @@ var seen: Dictionary = {}
 var delivered_at: float = -1.0
 var exiled_day: float = -INF
 var overthrow_day: float = -INF
+var last_raid_day: float = -INF
 
 
 func _init(zone: BuildingZone = null) -> void:

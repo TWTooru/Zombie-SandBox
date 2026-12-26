@@ -186,6 +186,7 @@ func _build_subtree() -> void:
 
 	town_life = TownLife.new()
 	town_life.logged.connect(_on_life_logged)
+	town_life.shot_fired.connect(_on_raid_shot)
 
 	sound_manager = SoundManager.new()
 	sound_manager.name = "SoundManager"
@@ -668,6 +669,7 @@ func _update_agent_visuals(real_delta: float, is_sim_running: bool) -> void:
 				agent.stats.state_name == &"SHELTERED"
 				or agent.stats.state_name == &"BITE_INFECT"
 				or agent.stats.state_name == &"ATTACK_DOOR"
+				or agent.stats.state_name == &"FIGHT"
 			)
 			if not stationary and agent.path_index < agent.path.size():
 				is_moving = true
@@ -759,6 +761,14 @@ func _on_evolution_triggered(tier: int, mutation_name: String, _description: Str
 
 
 ## Keys repeat from day to day, so the day is added before lines are merged.
+## Gunfire between survivors is heard like any other.
+func _on_raid_shot(shooter: Agent, target: Agent) -> void:
+	var cfg := _get_sim_config()
+	sound_manager.emit_noise(shooter.position, &"gunshot", cfg.noise_multiplier if cfg != null else 1.0)
+	if shooter.visual != null:
+		shooter.visual.show_shot_tracer(target.position)
+
+
 func _on_life_logged(key: String, text: String) -> void:
 	var line: String = "[%s] %s" % [clock.get_formatted_time(), text]
 	if key.is_empty():
