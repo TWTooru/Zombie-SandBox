@@ -36,6 +36,13 @@ func run(runner: Node) -> bool:
 	hud.hide_outcome_banner()
 	runner.assert_eq(hud.get_outcome_text(), "", "hide_outcome_banner clears outcome text")
 
+	hud.theme = theme
+	hud.update_status("Day 031 14:00", false, 1000, 500, 1000, 9999, 6.4)
+	runner.assert_true(hud._counts_label.text.contains("存糧 6 天"), "HUD shows days of food")
+	runner.assert_true(hud.get_combined_minimum_size().x <= 1264.0, "HUD shows days of food: the top row still fits (%d)" % hud.get_combined_minimum_size().x)
+	hud.update_status("Day 031 14:00", false, 0, 0, 0, 0)
+	runner.assert_true(not hud._counts_label.text.contains("存糧"), "HUD hides days of food when unknown")
+
 	# Verify TopBarHUD speed & reset interactions with SimConfig / SimEvents
 	var speed_events: Array[float] = []
 	var reset_calls: Array[int] = []

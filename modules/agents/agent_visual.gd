@@ -16,6 +16,7 @@ var _frame_idx: int = 0
 var _flash_timer: float = 0.0
 var _tracer_timer: float = 0.0
 var _tracer_end_local: Vector2 = Vector2.ZERO
+var _carrying: bool = false
 
 
 func _init() -> void:
@@ -40,6 +41,14 @@ func refresh_appearance(stats: AgentStats) -> void:
 		scale = Vector2.ONE
 
 
+## A small sack on the back while hauling food.
+func set_carrying(carrying: bool) -> void:
+	if carrying == _carrying:
+		return
+	_carrying = carrying
+	queue_redraw()
+
+
 ## Advances walk-cycle animation, facing flip, hit flash, converting tint, and tracer fade.
 func update_animation(real_delta: float, is_moving: bool, facing_x: float, is_converting: bool) -> void:
 	if sprite == null:
@@ -48,7 +57,10 @@ func update_animation(real_delta: float, is_moving: bool, facing_x: float, is_co
 	_pulse_time += dt
 
 	if absf(facing_x) > 0.01:
-		sprite.flip_h = facing_x < 0.0
+		var flip: bool = facing_x < 0.0
+		if flip != sprite.flip_h:
+			sprite.flip_h = flip
+			queue_redraw()
 
 	if is_moving and _frames.size() >= 2:
 		_anim_time += dt
@@ -95,6 +107,9 @@ func show_shot_tracer(to_global_pos: Vector2) -> void:
 
 
 func _draw() -> void:
+	if _carrying:
+		var behind: float = 3.0 if sprite.flip_h else -7.0
+		draw_rect(Rect2(behind, -3.0, 4.0, 4.0), Color(0.55, 0.38, 0.20))
 	if _tracer_timer > 0.0:
 		var alpha: float = clampf(_tracer_timer / TRACER_DURATION_SECONDS, 0.0, 1.0)
 		draw_line(Vector2(0.0, -1.0), _tracer_end_local, Color(1.0, 0.92, 0.45, alpha), 1.5, false)

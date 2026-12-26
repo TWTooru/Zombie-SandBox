@@ -17,7 +17,29 @@ const STATE_LABELS: Dictionary = {
 	&"BITE_INFECT": "近戰撕咬",
 	&"CONVERTING": "倒地轉化",
 	&"FETCH_SUPPLY": "拿取補給",
+	&"SLEEP": "睡覺",
+	&"CAMP": "露宿",
+	&"GO_HOME": "回家",
+	&"TRAVEL": "趕路",
+	&"HAUL": "帶糧回家",
+	&"WORK_FARM": "耕作",
+	&"REPAIR_DOOR": "修門",
+	&"REST": "休養",
 }
+
+const TASK_LABELS: Dictionary = {
+	LifePlanner.Task.WANDER: "在附近活動",
+	LifePlanner.Task.FETCH_FOOD: "出門搬糧",
+	LifePlanner.Task.FARM: "耕作",
+	LifePlanner.Task.REPAIR: "修門",
+	LifePlanner.Task.REST: "休養",
+	LifePlanner.Task.MOVE: "搬家",
+}
+
+## States that say more than the errand in hand.
+const PRESSING_STATES: Array[StringName] = [
+	&"FLEE_TO_SHELTER", &"SHELTERED", &"ENGAGE_COMBAT", &"FETCH_SUPPLY", &"SLEEP", &"CAMP", &"HAUL", &"CONVERTING",
+]
 
 const MUTATION_LABELS: Dictionary = {
 	AgentStats.Mutation.NORMAL: "普通",
@@ -26,6 +48,10 @@ const MUTATION_LABELS: Dictionary = {
 	AgentStats.Mutation.BRUTE: "重甲巨屍 (Brute)",
 }
 
+var life: TownLife = null
+
+var _inspector_header: Label = null
+var _inspected_building: BuildingZone = null
 var _inspector_panel: PanelContainer = null
 var _inspector_title: Label = null
 var _inspector_details: Label = null
@@ -72,11 +98,11 @@ func _build_layout() -> void:
 	header_hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	insp_vbox.add_child(header_hbox)
 
-	var card_header := Label.new()
-	card_header.text = "【個體觀察卡】"
-	card_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	card_header.modulate = Color(0.75, 0.86, 1.0, 1.0)
-	header_hbox.add_child(card_header)
+	_inspector_header = Label.new()
+	_inspector_header.text = "【個體觀察卡】"
+	_inspector_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_inspector_header.modulate = Color(0.75, 0.86, 1.0, 1.0)
+	header_hbox.add_child(_inspector_header)
 
 	_follow_button = Button.new()
 	_follow_button.name = "FollowButton"
@@ -126,6 +152,7 @@ func _build_layout() -> void:
 
 ## Selects an agent node for live inspection and updates the inspector card.
 func inspect_agent(agent: Node2D) -> void:
+	_inspected_building = null
 	if agent == null or not is_instance_valid(agent) or agent.is_queued_for_deletion():
 		_inspected_agent = null
 		_show_empty_inspector()
@@ -134,8 +161,18 @@ func inspect_agent(agent: Node2D) -> void:
 	refresh_inspected_agent()
 
 
-## Refreshes the inspector display for the currently selected agent, clearing safely if freed.
+## Shows the building card: who lives there, what is in the pantry, how the door is holding.
+func inspect_building(building: BuildingZone) -> void:
+	_inspected_agent = null
+	_inspected_building = building
+	refresh_inspected_agent()
+
+
+## Refreshes whichever card is showing, clearing safely if its subject is gone.
 func refresh_inspected_agent() -> void:
+	if _inspected_building != null:
+		_show_building()
+		return
 	if _inspected_agent == null or not is_instance_valid(_inspected_agent) or _inspected_agent.is_queued_for_deletion():
 		_inspected_agent = null
 		_show_empty_inspector()
@@ -148,16 +185,24 @@ func refresh_inspected_agent() -> void:
 		return
 
 	_follow_button.disabled = false
+	_inspector_header.text = "【個體觀察卡】"
 	_inspector_title.text = "#%03d %s" % [stats.agent_id, stats.display_name]
 
-	var role_str: String = _format_role(stats)
-	var state_str: String = STATE_LABELS.get(stats.state_name, String(stats.state_name))
-	var lines: PackedStringArray = PackedStringArray([
-		"角色: %s | 狀態: %s" % [role_str, state_str],
-		"生命: %.0f / %.0f | 擊殺: %d | 存活: %d 天" % [stats.hp, stats.max_hp, stats.kills, stats.days_survived],
-	])
+	var agent := _inspected_agent as Agent
+	var is_human: bool = stats.role != AgentStats.Role.ZOMBIE
+	var lines := PackedStringArray()
+	lines.append("%s｜%s" % [_format_role(stats), _format_action(agent, stats)])
+	var health: String = "生命 %.0f / %.0f" % [stats.hp, stats.max_hp]
+	if is_human:
+		health += "｜" + _format_hunger(stats.hunger)
+	lines.append(health)
+	if is_human:
+		var home: String = agent.home.building_name if agent != null and agent.home != null else "無"
+		lines.append("家：%s｜背著 %d 份" % [home, int(stats.carried_food)])
+	var record: String = "擊殺 %d｜存活 %d 天" % [stats.kills, stats.days_survived]
 	if stats.role == AgentStats.Role.ARMED:
-		lines.append("彈藥: %d / %d" % [stats.ammo, stats.max_ammo])
+		record += "｜彈藥 %d / %d" % [stats.ammo, stats.max_ammo]
+	lines.append(record)
 	lines.append("體能:%.2f 膽量:%.2f 技巧:%.2f 信任:%.2f" % [
 		stats.fitness,
 		stats.nerve,
@@ -212,8 +257,56 @@ func get_inspector_title() -> String:
 	return _inspector_title.text
 
 
+func _show_building() -> void:
+	var household: Household = life.household_of(_inspected_building) if life != null else null
+	if household == null or household.building != _inspected_building:
+		_inspected_building = null
+		_show_empty_inspector()
+		return
+	var building: BuildingZone = _inspected_building
+	_follow_button.disabled = true
+	_inspector_header.text = "【建築觀察卡】"
+	_inspector_title.text = building.building_name
+
+	var residents: int = household.residents.size()
+	var at_home: int = 0
+	for resident: Agent in household.residents:
+		if is_instance_valid(resident) and life.is_at_home(resident):
+			at_home += 1
+	var pantry: String = "存糧 %d 份" % int(household.food)
+	if residents > 0:
+		pantry += "（約 %.1f 天）" % (household.food / residents)
+	_inspector_details.text = "\n".join(PackedStringArray([
+		"住戶 %d / %d（在家 %d）" % [residents, building.max_occupants, at_home],
+		pantry,
+		"大門 %.0f / %.0f" % [building.door_hp, building.max_door_hp],
+	]))
+
+
+func _format_action(agent: Agent, stats: AgentStats) -> String:
+	var state: String = STATE_LABELS.get(stats.state_name, String(stats.state_name))
+	if agent == null or not TASK_LABELS.has(agent.task) or stats.state_name in PRESSING_STATES:
+		return state
+	var text: String = TASK_LABELS[agent.task]
+	var bound_elsewhere: bool = agent.task_target != null and agent.task_target != agent.home and agent.current_building != agent.task_target
+	if bound_elsewhere:
+		text += " → " + agent.task_target.building_name
+	return text
+
+
+func _format_hunger(hunger: float) -> String:
+	if hunger >= LifeRules.STARVING:
+		return "快餓死（%d）" % int(hunger)
+	if hunger >= LifeRules.WEAK:
+		return "虛弱（%d）" % int(hunger)
+	if hunger >= LifeRules.HUNGRY:
+		return "挨餓（%d）" % int(hunger)
+	return "吃得飽"
+
+
 func _show_empty_inspector() -> void:
 	_follow_button.disabled = true
+	_inspector_header.text = "【個體觀察卡】"
 	_inspector_title.text = "尚未選取個體"
 	_inspector_details.text = "點擊場上像素小人以檢視狀態"
 

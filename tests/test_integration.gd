@@ -76,6 +76,7 @@ func run(runner: Node) -> bool:
 	_test_infected_start(runner, packed)
 	_test_outbreak_in_a_peaceful_town(runner, packed)
 	_test_town_life(runner, packed)
+	await _test_town_cards(runner, packed)
 	_test_regional_start(runner, packed)
 	_test_world_outlives_outcome(runner, packed)
 	_test_crates_in_main_scene(runner, packed)
@@ -250,6 +251,91 @@ func _test_town_life(runner: Node, packed: PackedScene) -> void:
 		stories.append([sim.get_population_counts()["humans"], sim.town_life.total_food(sim.agents), sim.dead_count])
 		sim.free()
 	runner.assert_eq(stories[0], stories[1], "same seed, same story")
+
+
+func _building_named(sim: MainSimulation, building_name: String) -> BuildingZone:
+	for b: BuildingZone in sim.town_map.buildings:
+		if b.building_name == building_name:
+			return b
+	return null
+
+
+func _test_town_cards(runner: Node, packed: PackedScene) -> void:
+	SimConfig.reset_to_defaults()
+	SimConfig.sim_speed = 0.0
+	var sim: MainSimulation = packed.instantiate()
+	runner.add_child(sim)
+	sim.step_frame(0.1)
+	var panel: InspectorAndLog = sim.inspector_and_log
+	runner.assert_true(sim.hud._counts_label.text.contains("存糧"), "the HUD reports the town's food")
+
+	var house: BuildingZone = _building_named(sim, "民宅 07")
+	var market: BuildingZone = sim.town_map.get_buildings_by_type(BuildingZone.BuildingType.SUPERMARKET)[0]
+	var person: Agent = null
+	for a: Agent in _humans(sim):
+		if a.home != house and a.current_building == null:
+			person = a
+			break
+	sim.town_life.leave_home(sim.town_life.household_of(house).residents[0])
+	sim.town_life.settle(person, house)
+	person.task = LifePlanner.Task.FETCH_FOOD
+	person.task_target = market
+	person.stats.state_name = &"TRAVEL"
+	person.stats.carried_food = 12.0
+	person.stats.hunger = 2.0
+	panel.inspect_agent(person)
+	var card: String = panel._inspector_details.text
+	runner.assert_true(card.contains("出門搬糧 → " + market.building_name), "agent card shows errand and home: errand")
+	runner.assert_true(card.contains("家：民宅 07"), "agent card shows errand and home: home")
+	runner.assert_true(card.contains("背著 12 份"), "agent card shows errand and home: pack")
+	runner.assert_true(card.contains("挨餓（2）"), "agent card shows errand and home: hunger")
+	person.stats.hunger = 9.0
+	panel.refresh_inspected_agent()
+	runner.assert_true(panel._inspector_details.text.contains("快餓死（9）"), "agent card shows errand and home: starving")
+
+	var household: Household = sim.town_life.household_of(house)
+	household.food = 21.0
+	house.max_door_hp = 200.0
+	house.door_hp = 180.0
+	var expected_home: int = 0
+	for a: Agent in household.residents:
+		if sim.town_life.is_at_home(a):
+			expected_home += 1
+	panel.inspect_building(house)
+	card = panel._inspector_details.text
+	runner.assert_eq(panel.get_inspector_title(), "民宅 07", "building card shows the pantry: name")
+	runner.assert_true(card.contains("住戶 %d / %d（在家 %d）" % [household.residents.size(), house.max_occupants, expected_home]), "building card shows the pantry: residents")
+	runner.assert_true(card.contains("存糧 21 份（約 %.1f 天）" % (21.0 / household.residents.size())), "building card shows the pantry: food")
+	runner.assert_true(card.contains("大門 180 / 200"), "building card shows the pantry: door")
+	household.food = 40.0
+	sim.step_frame(0.1)
+	runner.assert_true(panel._inspector_details.text.contains("存糧 40 份"), "card follows the pantry live")
+
+	var floor_spot: Vector2 = Vector2.INF
+	for tile: Vector2i in house.interior_tiles:
+		var spot: Vector2 = sim.town_map.nav_grid.tile_to_world(tile)
+		if sim.spatial_grid.query_radius(spot, sim.get_pick_radius()).is_empty():
+			floor_spot = spot
+			break
+	sim.camera.set_zoom_level(2.0)
+	sim.observe_at(floor_spot)
+	runner.assert_eq(panel.get_inspector_title(), "民宅 07", "clicking a building inspects it")
+	sim.observe_at(person.position)
+	runner.assert_true(panel.get_inspector_title().begins_with("#"), "clicking a building inspects it: people come first")
+	sim.observe_at(_empty_spot(sim))
+	runner.assert_eq(panel.get_inspector_title(), "尚未選取個體", "clicking a building inspects it: open ground clears")
+
+	panel.inspect_building(house)
+	sim.start_new_simulation()
+	runner.assert_eq(panel.get_inspector_title(), "尚未選取個體", "restart clears the building card")
+
+	var tallest: Agent = _humans(sim)[0]
+	tallest.arm()
+	panel.inspect_agent(tallest)
+	await runner.get_tree().process_frame
+	await runner.get_tree().process_frame
+	runner.assert_true(panel.get_parent().get_combined_minimum_size().y <= 720.0 - 64.0, "the sidebar still fits the window")
+	sim.free()
 
 
 ## Default view, outbreak locations, and how the starting population spreads over the region.

@@ -62,9 +62,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
 			if god_toolbar.selected == GodPowers.Power.OBSERVE:
-				var bus := _get_sim_events()
-				if bus != null:
-					bus.agent_selected.emit(pick_agent_at_world_pos(get_global_mouse_position()))
+				observe_at(get_global_mouse_position())
 			else:
 				cast_at(get_global_mouse_position())
 			_mark_input_handled()
@@ -76,6 +74,20 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif keycode == KEY_ESCAPE:
 			god_toolbar.select(GodPowers.Power.OBSERVE)
 			_mark_input_handled()
+
+
+## Looks at whoever is there, or failing that at the building around that spot.
+func observe_at(world_pos: Vector2) -> void:
+	var agent: Agent = pick_agent_at_world_pos(world_pos)
+	var bus := _get_sim_events()
+	if bus != null:
+		bus.agent_selected.emit(agent)
+	if agent != null:
+		return
+	for building: BuildingZone in town_map.buildings:
+		if building.world_rect.has_point(world_pos):
+			inspector_and_log.inspect_building(building)
+			return
 
 
 ## Uses the selected god power at world_pos; works whether or not the simulation is paused.
@@ -147,8 +159,14 @@ func _update_hud(counts: Dictionary, is_night: bool) -> void:
 		int(counts["humans"]),
 		int(counts["armed"]),
 		int(counts["zombies"]),
-		dead_count
+		dead_count,
+		_food_days(int(counts["humans"]))
 	)
+
+
+## Everything stored and carried, shared among the living.
+func _food_days(humans: int) -> float:
+	return town_life.total_food(agents) / float(humans) if humans > 0 else -1.0
 
 
 func _build_subtree() -> void:
@@ -266,6 +284,7 @@ func _build_subtree() -> void:
 	inspector_and_log.name = "InspectorAndLog"
 	inspector_and_log.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	right_sidebar.add_child(inspector_and_log)
+	inspector_and_log.life = town_life
 
 	god_toolbar = GodToolbar.new()
 	god_toolbar.name = "GodToolbar"
@@ -354,7 +373,8 @@ func start_new_simulation() -> void:
 		int(counts["humans"]),
 		int(counts["armed"]),
 		int(counts["zombies"]),
-		dead_count
+		dead_count,
+		_food_days(int(counts["humans"]))
 	)
 
 
@@ -652,6 +672,7 @@ func _update_agent_visuals(real_delta: float, is_sim_running: bool) -> void:
 			if not stationary and agent.path_index < agent.path.size():
 				is_moving = true
 				facing_x = agent.path[agent.path_index].x - agent.position.x
+		agent.visual.set_carrying(agent.stats.role != AgentStats.Role.ZOMBIE and agent.stats.carried_food >= 1.0)
 		agent.visual.update_animation(real_delta, is_moving, facing_x, agent.stats.is_converting)
 
 

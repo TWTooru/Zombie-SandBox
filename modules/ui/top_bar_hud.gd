@@ -128,7 +128,8 @@ func update_status(
 	total_humans: int,
 	armed_count: int,
 	zombie_count: int,
-	dead_count: int
+	dead_count: int,
+	food_days: float = -1.0
 ) -> void:
 	var weather_icon: String = "夜晚" if is_night else "白天"
 	_time_label.text = "[%s %s]" % [time_text, weather_icon]
@@ -138,6 +139,8 @@ func update_status(
 		zombie_count,
 		dead_count,
 	]
+	if food_days >= 0.0:
+		_counts_label.text += " | 存糧 %d 天" % int(food_days)
 
 
 ## Displays the simulation end outcome summary banner.
