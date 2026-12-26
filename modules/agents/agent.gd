@@ -9,6 +9,9 @@ var stats: AgentStats = AgentStats.new()
 var visual: AgentVisual = null
 var path: PackedVector2Array = PackedVector2Array()
 var path_index: int = 0
+## The floor they are on, and how far that floor's room is from their building in the street plan.
+var floor_index: int = 0
+var floor_offset: Vector2 = Vector2.ZERO
 ## Seconds left of standing there in shock.
 var frozen_for: float = 0.0
 var current_building: RefCounted = null
@@ -69,6 +72,8 @@ func setup(id: int, initial_role: int, rng: RandomNumberGenerator) -> void:
 	stats.roll_from_rng(id, initial_role, rng)
 	path = PackedVector2Array()
 	path_index = 0
+	floor_index = 0
+	floor_offset = Vector2.ZERO
 	frozen_for = 0.0
 	current_building = null
 	target_building = null
@@ -105,6 +110,11 @@ func setup(id: int, initial_role: int, rng: RandomNumberGenerator) -> void:
 	cached_goal_state = &""
 	if visual != null:
 		visual.refresh_appearance(stats)
+
+
+## Where they are in the street plan, whichever floor they are on: what distances across town are measured from.
+func street_pos() -> Vector2:
+	return position - floor_offset
 
 
 ## Hands the survivor a loaded weapon; a civilian becomes an armed survivor.

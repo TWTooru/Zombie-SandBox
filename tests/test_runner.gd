@@ -5,6 +5,7 @@ extends Node
 const SUITES: Array[String] = [
 	"res://tests/test_core.gd",
 	"res://tests/test_world.gd",
+	"res://tests/test_floors.gd",
 	"res://tests/test_sound.gd",
 	"res://tests/test_agents.gd",
 	"res://tests/test_ai.gd",

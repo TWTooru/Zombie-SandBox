@@ -22,6 +22,12 @@ var door_tile: Vector2i = Vector2i.ZERO
 var door_world_pos: Vector2 = Vector2.ZERO
 var door_outward: Vector2i = Vector2i(0, 1)
 var interior_tiles: Array[Vector2i] = []
+## Floors counting the ground floor. floor_rects[0] is world_rect; the others are rooms below the street map.
+var floor_count: int = 1
+var floor_rects: Array[Rect2] = []
+## The stair tile of each floor, none in a one-floor building; beds take the floors in turn.
+var stairs: Array[Vector2i] = []
+var beds: Array[Vector2i] = []
 var door_hp: float = 120.0
 var max_door_hp: float = 120.0
 var max_occupants: int = 10
@@ -29,6 +35,21 @@ var occupants: Array[Node2D] = []
 ## Corners of the room, and the way from each to the street; worked out when first needed.
 var room_spots := PackedVector2Array()
 var room_exits: Array[PackedVector2Array] = []
+
+
+## True for a spot on any floor of this building.
+func contains(pos: Vector2) -> bool:
+	return floor_at(pos) >= 0
+
+
+## Which floor of this building the spot is on, or -1 if it is not in the building.
+func floor_at(pos: Vector2) -> int:
+	if world_rect.has_point(pos):
+		return 0
+	for f: int in range(1, floor_rects.size()):
+		if floor_rects[f].has_point(pos):
+			return f
+	return -1
 
 
 ## Returns true once the building's door has been destroyed.

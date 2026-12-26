@@ -25,6 +25,8 @@ const TILE_FARM_FLOOR: int = 14
 const TILE_FARMLAND: int = 15
 
 const ATLAS_TILE_COUNT: int = 16
+## Everything from here down is upstairs rooms, not street.
+const STREET_HEIGHT_PX: float = float(MAP_HEIGHT_TILES * TILE_SIZE)
 
 const HORIZONTAL_ROADS: Array[Vector2i] = [
 	Vector2i(2, 3),
@@ -97,7 +99,7 @@ func generate_town(seed_value: int, tileset_texture: Texture2D = null) -> void:
 	buildings.clear()
 	landmarks.clear()
 	_open_walkable_tiles.clear()
-	nav_grid.setup(MAP_WIDTH_TILES, MAP_HEIGHT_TILES, TILE_SIZE)
+	nav_grid.setup(MAP_WIDTH_TILES, MAP_HEIGHT_TILES + UpperFloors.EXTRA_ROWS, TILE_SIZE)
 
 	if tile_layer == null:
 		tile_layer = TileMapLayer.new()
@@ -134,6 +136,7 @@ func generate_town(seed_value: int, tileset_texture: Texture2D = null) -> void:
 
 	_populate_east_shore(tile_kinds, rng, next_id, house_num)
 	_populate_landmarks(river_phase)
+	UpperFloors.build(self)
 
 	# Commit tile visuals and collect outdoor walkable spawn tiles.
 	for y in range(MAP_HEIGHT_TILES):
@@ -729,6 +732,100 @@ func _create_fallback_tileset_texture() -> ImageTexture:
 					col = base.lightened(0.20)
 				img.set_pixel(ox + px, py, col)
 	return ImageTexture.create_from_image(img)
+
+
+## Which floor a spot is on; 0 for anywhere on the street map.
+func floor_of(pos: Vector2) -> int:
+	var building: BuildingZone = _upstairs_building(pos)
+	return building.floor_at(pos) if building != null else 0
+
+
+## Where an upstairs spot is in the street plan: the same place in its building. Street spots are unchanged.
+func street_pos(pos: Vector2) -> Vector2:
+	var building: BuildingZone = _upstairs_building(pos)
+	if building == null:
+		return pos
+	return pos - building.floor_rects[building.floor_at(pos)].position + building.world_rect.position
+
+
+## The spot on the given floor above a street spot; unchanged where there is no such floor.
+func place_at(street: Vector2, floor_index: int) -> Vector2:
+	if floor_index <= 0:
+		return street
+	for b: BuildingZone in buildings:
+		if floor_index < b.floor_count and b.world_rect.has_point(street):
+			return street - b.world_rect.position + b.floor_rects[floor_index].position
+	return street
+
+
+## Puts someone somewhere, keeping their floor and their place in the street plan right.
+func put_agent(agent: Agent, pos: Vector2) -> void:
+	agent.position = pos
+	agent.floor_index = floor_of(pos)
+	agent.floor_offset = pos - street_pos(pos)
+
+
+## A path that may go up and down stairs. Two points in a row that are a floor apart are a flight of stairs.
+## On one floor it is the same path nav_grid gives.
+func find_path(from: Vector2, to: Vector2, is_zombie: bool) -> PackedVector2Array:
+	var from_up: BuildingZone = _upstairs_building(from)
+	var to_up: BuildingZone = _upstairs_building(to)
+	var from_floor: int = from_up.floor_at(from) if from_up != null else 0
+	var to_floor: int = to_up.floor_at(to) if to_up != null else 0
+	if from_up == to_up and from_floor == to_floor:
+		return nav_grid.find_world_path(from, to, is_zombie)
+
+	var path := PackedVector2Array()
+	var at: Vector2 = from
+	# Down first: all the way to the street, unless where they are going is in the same building.
+	var low: int = to_floor if from_up == to_up else 0
+	if from_up != null and low < from_floor:
+		if not _add_flights(path, at, from_up, from_floor, low, is_zombie):
+			return PackedVector2Array()
+		from_floor = low
+		at = path[path.size() - 1]
+	# Then up, by way of the foot of their stairs unless already on a floor of that building.
+	if to_up != null and (from_up != to_up or from_floor != to_floor):
+		if not _add_flights(path, at, to_up, from_floor, to_floor, is_zombie):
+			return PackedVector2Array()
+		at = path[path.size() - 1]
+	var last: PackedVector2Array = nav_grid.find_world_path(at, to, is_zombie)
+	if last.is_empty():
+		return PackedVector2Array()
+	_join(path, last)
+	return path
+
+
+## Adds the way from `at` to the stairs on floor `a` and then flight by flight to floor `b`.
+func _add_flights(path: PackedVector2Array, at: Vector2, building: BuildingZone, a: int, b: int, is_zombie: bool) -> bool:
+	var leg: PackedVector2Array = nav_grid.find_world_path(at, nav_grid.tile_to_world(building.stairs[a]), is_zombie)
+	if leg.is_empty():
+		return false
+	_join(path, leg)
+	var step: int = signi(b - a)
+	var f: int = a
+	while f != b:
+		f += step
+		path.append(nav_grid.tile_to_world(building.stairs[f]))
+	return true
+
+
+## Appends a leg without repeating the point where it starts.
+static func _join(path: PackedVector2Array, leg: PackedVector2Array) -> void:
+	for i: int in range(leg.size()):
+		if i == 0 and not path.is_empty() and leg[0] == path[path.size() - 1]:
+			continue
+		path.append(leg[i])
+
+
+## The building whose upstairs room holds this spot, or null on the street map.
+func _upstairs_building(pos: Vector2) -> BuildingZone:
+	if pos.y < STREET_HEIGHT_PX:
+		return null
+	for b: BuildingZone in buildings:
+		if b.floor_count > 1 and b.floor_at(pos) > 0:
+			return b
+	return null
 
 
 ## Returns the nearest enterable shelter, falling back to nearest intact or any building.
