@@ -99,6 +99,8 @@ func step_simulation(sim_seconds_delta: float, sim_hours_delta: float, ctx: Dict
 
 		var converted: bool = agent.tick_conversion(dt_hours, active_mutation, long_term_scale)
 		if converted:
+			if grid != null:
+				grid.move(agent, agent.position)
 			agent.target_building = null
 			if agent.current_building != null and is_instance_valid(agent.current_building) and agent.current_building is BuildingZone:
 				(agent.current_building as BuildingZone).leave(agent)

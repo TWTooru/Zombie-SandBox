@@ -203,6 +203,7 @@ func run(runner: Node) -> bool:
 	runner.assert_eq(bz.random_interior_world_pos(interior_sample_rng, 16), Vector2(200.0, 200.0), "random_interior_world_pos samples interior_tiles")
 
 	_test_repair_and_place_names(runner, town)
+	_test_zombie_index(runner)
 
 	for occ in occupants_temp:
 		occ.free()
@@ -212,6 +213,71 @@ func run(runner: Node) -> bool:
 	z_node.free()
 	town.free()
 	return true
+
+
+## Looking for zombies only has to give the same answer as looking for everyone and keeping the zombies.
+func _test_zombie_index(runner: Node) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5150
+	var grid := SpatialGrid.new(64.0)
+	var agents: Array[Agent] = []
+	for i: int in range(200):
+		var agent := Agent.new()
+		agent.setup(i + 1, AgentStats.Role.ZOMBIE if i % 10 < 3 else AgentStats.Role.CIVILIAN, rng)
+		agent.position = Vector2(rng.randf_range(0.0, 600.0), rng.randf_range(0.0, 600.0))
+		grid.insert(agent, agent.position)
+		agents.append(agent)
+	# Some move far enough to change cell, and some leave.
+	for i: int in range(0, 200, 7):
+		agents[i].position = Vector2(rng.randf_range(0.0, 600.0), rng.randf_range(0.0, 600.0))
+		grid.move(agents[i], agents[i].position)
+	for i: int in range(3, 200, 23):
+		grid.remove(agents[i])
+	var same: int = 0
+	for _i: int in range(50):
+		var at := Vector2(rng.randf_range(0.0, 600.0), rng.randf_range(0.0, 600.0))
+		var radius: float = rng.randf_range(10.0, 250.0)
+		var expected: Array = []
+		for node: Node2D in grid.query_radius(at, radius):
+			if (node as Agent).stats.role == AgentStats.Role.ZOMBIE:
+				expected.append(node.get_instance_id())
+		var found: Array = []
+		for node: Node2D in grid.query_radius(at, radius, AgentStats.Role.ZOMBIE):
+			found.append(node.get_instance_id())
+		expected.sort()
+		found.sort()
+		same += int(found == expected)
+	runner.assert_eq(same, 50, "a zombie query finds the same agents as filtering everyone")
+
+	var turner: Agent = agents[5]
+	turner.stats.role = AgentStats.Role.CIVILIAN
+	grid.clear()
+	grid.insert(turner, turner.position)
+	runner.assert_eq(grid.query_radius(turner.position, 1.0, AgentStats.Role.ZOMBIE).size(), 0, "the living are not listed as zombies")
+	turner.stats.role = AgentStats.Role.ZOMBIE
+	grid.move(turner, turner.position)
+	runner.assert_eq(grid.query_radius(turner.position, 1.0, AgentStats.Role.ZOMBIE).size(), 1, "turning without stepping is picked up by move")
+	grid.remove(turner)
+	runner.assert_eq(grid.query_radius(turner.position, 1.0, AgentStats.Role.ZOMBIE).size(), 0, "a removed zombie is gone from the zombie query")
+	grid.insert(turner, turner.position)
+	grid.clear()
+	runner.assert_eq(grid.query_radius(turner.position, 1.0, AgentStats.Role.ZOMBIE).size(), 0, "clear empties the zombie query")
+	for agent: Agent in agents:
+		agent.free()
+
+	# Someone who turns while standing still (the scheduler's part of the job).
+	var scheduler := AIScheduler.new()
+	var still := Agent.new()
+	still.setup(500, AgentStats.Role.CIVILIAN, rng)
+	still.position = Vector2(300.0, 300.0)
+	still.stats.is_infected = true
+	still.stats.conversion_hours_left = 0.001
+	grid.clear()
+	grid.insert(still, still.position)
+	scheduler.register_agent(still)
+	scheduler.step_simulation(0.0, 0.01, {"grid": grid})
+	runner.assert_eq(grid.query_radius(still.position, 1.0, AgentStats.Role.ZOMBIE).size(), 1, "someone who turns on the spot is found as a zombie at once")
+	still.free()
 
 
 ## Door repair, breach causes, and place names used by the god powers.
