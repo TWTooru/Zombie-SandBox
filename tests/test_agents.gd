@@ -24,7 +24,7 @@ func run(runner: Node) -> bool:
 
 	var tileset_tex := PixelArtGenerator.create_town_tileset_texture()
 	runner.assert_true(tileset_tex != null, "create_town_tileset_texture returns texture")
-	runner.assert_eq(tileset_tex.get_size(), Vector2(256, 16), "town tileset atlas is 256x16 (16 tiles of 16x16)")
+	runner.assert_eq(tileset_tex.get_size(), Vector2(288, 16), "town tileset atlas is 288x16 (18 tiles of 16x16)")
 	var tileset_img := tileset_tex.get_image()
 	for idx: int in range(16):
 		runner.assert_true(tileset_img.get_pixel(idx * 16 + 8, 8).a > 0.9, "town tile %d has opaque center pixel" % idx)

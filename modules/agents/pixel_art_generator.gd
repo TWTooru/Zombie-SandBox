@@ -4,7 +4,7 @@ extends RefCounted
 ## Procedural 16x16 pixel-art generator with static texture caching for agents and town tiles.
 
 const SPRITE_SIZE: int = 16
-const TILE_COUNT: int = 16
+const TILE_COUNT: int = 18
 
 static var _frame_cache: Dictionary = {}
 
@@ -23,7 +23,7 @@ static func get_character_frames(role: int, mutation: int) -> Array[ImageTexture
 	return out
 
 
-## Creates the 256x16 (16 tiles of 16x16) town tileset atlas matching TownMap tile indices 0..15.
+## Creates the 288x16 (18 tiles of 16x16) town tileset atlas matching TownMap tile indices 0..17.
 static func create_town_tileset_texture() -> ImageTexture:
 	var img := Image.create(SPRITE_SIZE * TILE_COUNT, SPRITE_SIZE, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0, 0, 0, 0))
@@ -365,4 +365,22 @@ static func _paint_town_tile(img: Image, tile_idx: int, ox: int) -> void:
 						col = Color(0.25, 0.55, 0.22)
 					elif py % 4 == 1 and (px % 3 == 1):
 						col = Color(0.36, 0.68, 0.28)
+				TownMap.TILE_STAIRS_UP:
+					# Pale steps climbing into the light, with an arrow up.
+					col = Color(0.84, 0.81, 0.70).darkened(float(int(py / 3)) * 0.09)
+					if py % 3 == 2:
+						col = col.darkened(0.35)
+					if px <= 1 or px >= 14:
+						col = Color(0.33, 0.25, 0.17)
+					if (py >= 3 and py <= 6 and absf(px - 7.5) <= float(py - 2)) or (py >= 7 and py <= 12 and (px == 7 or px == 8)):
+						col = Color(0.92, 0.55, 0.08)
+				TownMap.TILE_STAIRS_DOWN:
+					# A dark well with the steps lost below, with an arrow down.
+					col = Color(0.07, 0.07, 0.09).lightened(float(int(py / 3)) * 0.07)
+					if py % 3 == 2:
+						col = col.lightened(0.14)
+					if px <= 1 or px >= 14:
+						col = Color(0.62, 0.52, 0.36)
+					if (py >= 3 and py <= 8 and (px == 7 or px == 8)) or (py >= 9 and py <= 12 and absf(px - 7.5) <= float(13 - py)):
+						col = Color(0.45, 0.82, 1.0)
 			img.set_pixel(ox + px, py, col)

@@ -90,7 +90,8 @@ func step_camera(real_delta: float, key_dir: Vector2 = Vector2.ZERO) -> void:
 		if not is_instance_valid(followed_agent):
 			clear_follow()
 		else:
-			position = followed_agent.position
+			var agent := followed_agent as Agent
+			position = agent.street_pos() if agent != null else followed_agent.position
 
 	position = _clamp_to_bounds(position)
 

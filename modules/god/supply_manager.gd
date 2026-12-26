@@ -6,6 +6,8 @@ extends Node2D
 const MAX_DROPS: int = 40
 
 var drops: Array[SupplyDrop] = []
+## Given the town, crates upstairs are drawn in their building and only when that floor is looked at.
+var town: TownMap = null
 
 
 ## Places a crate, evicting the oldest one past MAX_DROPS.
@@ -13,6 +15,10 @@ func add_drop(kind: int, world_pos: Vector2) -> SupplyDrop:
 	var drop := SupplyDrop.new()
 	drop.setup(kind)
 	drop.position = world_pos
+	if town != null:
+		drop.floor_index = town.floor_of(world_pos)
+		drop.draw_offset = town.street_pos(world_pos) - world_pos
+		town.apply_view(drop, drop.floor_index, world_pos)
 	add_child(drop)
 	drops.append(drop)
 	while drops.size() > MAX_DROPS:
@@ -32,6 +38,12 @@ func nearest_useful(agent: Agent, radius: float) -> SupplyDrop:
 			best_dist_sq = d_sq
 			best = drop
 	return best
+
+
+## After the floor being looked at changes.
+func refresh_view() -> void:
+	for drop: SupplyDrop in drops:
+		town.apply_view(drop, drop.floor_index, drop.position)
 
 
 func remove_drop(drop: SupplyDrop) -> void:

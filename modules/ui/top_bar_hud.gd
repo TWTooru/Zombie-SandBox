@@ -16,6 +16,7 @@ var _top_hbox: HBoxContainer = null
 var _time_label: Label = null
 var _counts_label: Label = null
 var _spacer: Control = null
+var floor_buttons: FloorButtons = null
 var _speed_buttons: Dictionary = {}
 var _reset_button: Button = null
 var _outcome_banner: PanelContainer = null
@@ -70,6 +71,10 @@ func _build_layout() -> void:
 	_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_top_hbox.add_child(_spacer)
+
+	floor_buttons = FloorButtons.new()
+	floor_buttons.name = "FloorButtons"
+	_top_hbox.add_child(floor_buttons)
 
 	var speed_box := HBoxContainer.new()
 	speed_box.name = "SpeedButtons"

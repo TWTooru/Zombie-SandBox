@@ -111,10 +111,9 @@ func flash_hit() -> void:
 
 ## Draws a brief crisp bullet tracer from the agent toward to_global_pos.
 func show_shot_tracer(to_global_pos: Vector2) -> void:
-	if is_inside_tree():
-		_tracer_end_local = to_local(to_global_pos)
-	else:
-		_tracer_end_local = to_global_pos - position
+	# Measured from the shooter, so it points the right way however far up they are drawn.
+	var shooter := get_parent() as Node2D
+	_tracer_end_local = to_global_pos - (shooter.position if shooter != null else position)
 	_tracer_timer = TRACER_DURATION_SECONDS
 	queue_redraw()
 

@@ -19,6 +19,13 @@ var selected_agent: Node2D = null:
 		queue_redraw()
 
 var town_map: TownMap = null
+## The floor being looked at: only the ground floor's nameplates say who is upstairs.
+var view_floor: int = 0:
+	set(value):
+		if view_floor != value:
+			view_floor = value
+			queue_redraw()
+var _upstairs: Dictionary = {}
 var is_night: bool = false
 var _had_damaged_doors: bool = false
 var _label_font: Font = null
@@ -69,6 +76,24 @@ func get_damaged_doors() -> Array[BuildingZone]:
 	return damaged
 
 
+## Building name to (people, zombies) on the floors above it.
+func set_upstairs(counts: Dictionary) -> void:
+	if counts != _upstairs:
+		_upstairs = counts
+		queue_redraw()
+
+
+## The second line of a building's nameplate, or "" when there is nothing to say.
+func upstairs_note(building_name: String) -> String:
+	if view_floor != 0 or not _upstairs.has(building_name):
+		return ""
+	var counts: Vector2i = _upstairs[building_name]
+	var note: String = "樓上 %d 人" % counts.x
+	if counts.y > 0:
+		note += "・殭屍 %d" % counts.y
+	return note
+
+
 func _draw() -> void:
 	if not show_overlay:
 		return
@@ -94,7 +119,11 @@ func _draw_selected_agent() -> void:
 		selected_agent = null
 		return
 
-	var agent_pos: Vector2 = to_local(selected_agent.position)
+	# Nothing to mark while they are on a floor that is not being looked at.
+	var body := selected_agent as Agent
+	if body != null and body.visual != null and not body.visual.visible:
+		return
+	var agent_pos: Vector2 = to_local(body.street_pos() if body != null else selected_agent.position)
 	draw_arc(agent_pos, SELECTION_RADIUS, 0.0, TAU, 32, Color(0.25, 0.95, 1.0, 0.95), 1.5, true)
 
 	if selected_agent is Agent:
@@ -103,7 +132,7 @@ func _draw_selected_agent() -> void:
 			var pts := PackedVector2Array()
 			pts.append(agent_pos)
 			for idx: int in range(maxi(0, agent.path_index), agent.path.size()):
-				var wp_local: Vector2 = to_local(agent.path[idx])
+				var wp_local: Vector2 = to_local(town_map.street_pos(agent.path[idx]) if town_map != null else agent.path[idx])
 				pts.append(wp_local)
 				draw_circle(wp_local, 2.0, Color(0.35, 0.9, 1.0, 0.85))
 			if pts.size() >= 2:
@@ -133,14 +162,24 @@ func _draw_landmarks() -> void:
 		if _label_font == null:
 			_label_font = ThemeDB.fallback_font
 	var inv_scale: float = _current_label_scale()
+	var line_height: float = _label_font.get_height(LANDMARK_FONT_SIZE)
 	for landmark: Dictionary in town_map.landmarks:
-		var label: String = landmark["name"]
-		var text_size: Vector2 = _label_font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, LANDMARK_FONT_SIZE)
-		var box := Rect2(Vector2(-text_size.x * 0.5, -text_size.y) - LANDMARK_PADDING, text_size + LANDMARK_PADDING * 2.0)
+		var lines: Array[String] = [landmark["name"]]
+		var note: String = upstairs_note(landmark["name"])
+		if not note.is_empty():
+			lines.append(note)
+		var widths: Array[float] = []
+		var width: float = 0.0
+		for line: String in lines:
+			widths.append(_label_font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, LANDMARK_FONT_SIZE).x)
+			width = maxf(width, widths.back())
+		var size := Vector2(width, line_height * lines.size())
+		var box := Rect2(Vector2(-width * 0.5, -size.y) - LANDMARK_PADDING, size + LANDMARK_PADDING * 2.0)
 		draw_set_transform(to_local(landmark["pos"]), 0.0, Vector2(inv_scale, inv_scale))
 		draw_rect(box, Color(0.06, 0.08, 0.11, 0.82))
-		var baseline := Vector2(-text_size.x * 0.5, -text_size.y + _label_font.get_ascent(LANDMARK_FONT_SIZE))
-		draw_string(_label_font, baseline, label, HORIZONTAL_ALIGNMENT_LEFT, -1, LANDMARK_FONT_SIZE, Color(0.95, 0.96, 1.0))
+		for i: int in range(lines.size()):
+			var baseline := Vector2(-widths[i] * 0.5, -size.y + line_height * i + _label_font.get_ascent(LANDMARK_FONT_SIZE))
+			draw_string(_label_font, baseline, lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, LANDMARK_FONT_SIZE, Color(0.95, 0.96, 1.0))
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 
 

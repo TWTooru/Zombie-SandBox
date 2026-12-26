@@ -42,6 +42,11 @@ func run(runner: Node) -> bool:
 	_test_distances_from_street()
 	_test_hiding_upstairs()
 	_test_defenders_come_down()
+	_test_floor_layers()
+	_test_floor_view()
+	_test_floor_controls()
+	_test_floor_follow()
+	_test_upstairs_nameplate()
 
 	_town.free()
 	return true
@@ -889,3 +894,209 @@ func _test_defenders_come_down() -> void:
 	_runner.assert_eq(guard.floor_index, 0, "and comes down")
 	_runner.assert_true(guard.position.distance_to(_inside_door(police)) <= 20.0, "to the inside of the door")
 	_end_town(ctx)
+
+
+func _layer_cells(layer: TileMapLayer, building: BuildingZone) -> int:
+	var count: int = 0
+	for y: int in range(building.tile_rect.position.y, building.tile_rect.end.y):
+		for x: int in range(building.tile_rect.position.x, building.tile_rect.end.x):
+			if layer.get_cell_source_id(Vector2i(x, y)) != -1:
+				count += 1
+	return count
+
+
+func _test_floor_layers() -> void:
+	_town.generate_town(FIRST_SEED, PixelArtGenerator.create_town_tileset_texture())
+	var hospital: BuildingZone = _named("中央醫院")
+	var police: BuildingZone = _named("市區警局")
+	_runner.assert_eq(_town.floor_layers.size(), 3, "one picture for the ground-floor stairs and one for each floor above")
+	var stair_tile: Vector2i = hospital.stairs[0]
+	for f: int in range(3):
+		var art: int = _town.floor_layers[f].get_cell_atlas_coords(stair_tile).x
+		_runner.assert_eq(art, TownMap.TILE_STAIRS_UP if f < 2 else TownMap.TILE_STAIRS_DOWN, "floor %d of the hospital shows where its stairs lead" % (f + 1))
+	_runner.assert_eq(_town.floor_layers[1].get_cell_atlas_coords(police.stairs[0]).x, TownMap.TILE_STAIRS_DOWN, "from the police station's top floor the stairs only go down")
+	var area: int = hospital.tile_rect.get_area()
+	_runner.assert_eq(_layer_cells(_town.floor_layers[2], hospital), area, "the third floor covers the whole hospital")
+	_runner.assert_eq(_layer_cells(_town.floor_layers[2], police), 0, "and nothing is drawn over a building without one")
+	_runner.assert_true(_town.floor_layers[1].get_cell_atlas_coords(hospital.door_tile).x != TownMap.TILE_DOOR_CLOSED, "there is no door upstairs")
+
+	_town.show_floor(0)
+	_runner.assert_true(_town.floor_layers[0].visible and not _town.floor_layers[1].visible and not _town.floor_layers[2].visible, "floor 1: no upper floors drawn")
+	_runner.assert_eq(_town.tile_layer.modulate, Color.WHITE, "floor 1: the town is lit")
+	_town.show_floor(1)
+	_runner.assert_true(_town.floor_layers[1].visible and not _town.floor_layers[2].visible, "floor 2: only the second floor is drawn")
+	_runner.assert_true(_town.tile_layer.modulate.r < 0.8 and _town.floor_layers[0].modulate.r < 0.8, "floor 2: the street is dimmed")
+	_runner.assert_eq(_town.floor_layers[1].modulate, Color.WHITE, "floor 2: the floor itself is lit")
+	_town.show_floor(0)
+
+
+## The game itself, paused and empty, on the first of the test maps.
+func _paused_sim() -> MainSimulation:
+	SimConfig.reset_to_defaults()
+	SimConfig.map_seed = FIRST_SEED
+	SimConfig.initial_population = 40
+	SimConfig.initial_infected = 0
+	SimConfig.sim_speed = 0.0
+	var sim: MainSimulation = (load("res://main/main_simulation.tscn") as PackedScene).instantiate()
+	_runner.add_child(sim)
+	return sim
+
+
+func _close_sim(sim: MainSimulation) -> void:
+	sim.free()
+	SimConfig.reset_to_defaults()
+
+
+func _of(sim: MainSimulation, building_name: String) -> BuildingZone:
+	for building: BuildingZone in sim.town_map.buildings:
+		if building.building_name == building_name:
+			return building
+	return null
+
+
+## Puts one of the spawned people on a given floor of a building, or out in the street for floor -1.
+func _place(sim: MainSimulation, index: int, building: BuildingZone, f: int, tile: Vector2i) -> Agent:
+	var agent: Agent = sim.agents[index]
+	var street: Vector2 = sim.town_map.nav_grid.tile_to_world(building.tile_rect.position + tile)
+	sim.town_map.put_agent(agent, sim.town_map.place_at(street, f))
+	sim.spatial_grid.move(agent, agent.position)
+	return agent
+
+
+func _key(sim: MainSimulation, keycode: Key) -> void:
+	var event := InputEventKey.new()
+	event.keycode = keycode
+	event.pressed = true
+	sim._unhandled_input(event)
+
+
+func _drawn_at(agent: Agent) -> Vector2:
+	return agent.position + agent.visual.position
+
+
+func _test_floor_view() -> void:
+	var sim := _paused_sim()
+	var hospital: BuildingZone = _of(sim, "中央醫院")
+	var police: BuildingZone = _of(sim, "市區警局")
+	var second: Agent = _place(sim, 0, hospital, 1, Vector2i(3, 3))
+	var third: Agent = _place(sim, 1, hospital, 2, Vector2i(4, 3))
+	var below: Agent = _place(sim, 2, hospital, 0, Vector2i(5, 3))
+	var other: Agent = _place(sim, 3, police, 0, Vector2i(3, 3))
+	var street: Agent = sim.agents[4]
+	var outside: Vector2 = hospital.door_world_pos + Vector2(hospital.door_outward) * 48.0
+	sim.town_map.put_agent(street, outside)
+	var drop_up: SupplyDrop = sim.supply_manager.add_drop(SupplyDrop.Kind.MEDICINE, second.position + Vector2(16.0, 0.0))
+
+	sim.step_frame(0.05)
+	_runner.assert_true(not second.visual.visible and not third.visual.visible and not drop_up.visible, "floor 1: what is upstairs is out of sight")
+	_runner.assert_true(below.visual.visible and other.visual.visible and street.visual.visible, "floor 1: everyone on the ground shows")
+	_runner.assert_eq(street.visual.modulate, Color.WHITE, "floor 1: and shows in full")
+
+	sim.set_view_floor(1)
+	_runner.assert_true(second.visual.visible and drop_up.visible, "floor 2: the second floor shows")
+	_runner.assert_eq(_drawn_at(second), second.street_pos(), "drawn where their building stands")
+	_runner.assert_eq(drop_up.position + drop_up.draw_offset, sim.town_map.street_pos(drop_up.position), "crates too")
+	_runner.assert_true(not third.visual.visible, "floor 2: the third floor does not")
+	_runner.assert_true(not below.visual.visible, "floor 2: nor anyone under a floor being shown")
+	_runner.assert_true(street.visual.visible and street.visual.modulate.r < 0.8, "floor 2: the street shows, dimmed")
+
+	sim.set_view_floor(2)
+	_runner.assert_true(third.visual.visible and third.visual.modulate == Color.WHITE, "floor 3: the top floor of the hospital")
+	_runner.assert_true(other.visual.visible and other.visual.modulate.r < 0.8, "floor 3: a building without one is dimmed, those inside still seen")
+	_runner.assert_true(not second.visual.visible and not below.visual.visible and not drop_up.visible, "floor 3: nothing from under it")
+
+	var late: SupplyDrop = sim.supply_manager.add_drop(SupplyDrop.Kind.WEAPON, street.position)
+	_runner.assert_true(late.visible and late.modulate.r < 0.8, "a crate landing while upstairs is shown takes the view it lands in")
+
+	# A shot upstairs is drawn between where the two of them appear.
+	third.visual.show_shot_tracer(third.position + Vector2(32.0, 0.0))
+	_runner.assert_eq(third.visual._tracer_end_local, Vector2(32.0, 0.0), "tracers upstairs point at their target")
+	_close_sim(sim)
+
+
+func _test_floor_controls() -> void:
+	var sim := _paused_sim()
+	var buttons: FloorButtons = sim.hud.floor_buttons
+	_runner.assert_eq(sim.view_floor, 0, "starts on floor 1")
+	_key(sim, KEY_E)
+	_runner.assert_eq(sim.view_floor, 1, "E goes up")
+	_runner.assert_eq(buttons.pressed_floor(), 1, "and the button follows")
+	_key(sim, KEY_E)
+	_key(sim, KEY_E)
+	_runner.assert_eq(sim.view_floor, 2, "no higher than floor 3")
+	_key(sim, KEY_Q)
+	_runner.assert_eq(sim.view_floor, 1, "Q goes down")
+	_key(sim, KEY_Q)
+	_key(sim, KEY_Q)
+	_runner.assert_eq(sim.view_floor, 0, "no lower than floor 1")
+	buttons.button(2).pressed.emit()
+	_runner.assert_eq(sim.view_floor, 2, "the buttons choose a floor")
+	_runner.assert_true(sim.town_map.floor_layers[2].visible, "and the map changes with it")
+	_key(sim, KEY_3)
+	_runner.assert_eq(sim.god_toolbar.selected, GodPowers.Power.LIGHTNING, "number keys still pick powers")
+	_runner.assert_eq(sim.view_floor, 2, "and leave the floor alone")
+	var theme_font: Font = UIThemeBuilder.build_dark_theme().default_font
+	_runner.assert_true(theme_font.has_char("樓".unicode_at(0)), "the font can say floor")
+
+	sim.start_new_simulation()
+	_runner.assert_eq(sim.view_floor, 0, "a restart goes back to floor 1")
+	_runner.assert_eq(buttons.pressed_floor(), 0, "button and all")
+	_runner.assert_true(not sim.town_map.floor_layers[2].visible, "map and all")
+	_close_sim(sim)
+
+
+func _test_floor_follow() -> void:
+	var sim := _paused_sim()
+	var hospital: BuildingZone = _of(sim, "中央醫院")
+	var watched: Agent = _place(sim, 0, hospital, 0, Vector2i(3, 3))
+	sim.camera.follow_agent(watched)
+	sim.step_frame(0.05)
+	_runner.assert_eq(sim.view_floor, 0, "following someone on the ground")
+	_place(sim, 0, hospital, 2, Vector2i(3, 3))
+	sim.step_frame(0.05)
+	sim.camera.step_camera(0.05)
+	_runner.assert_eq(sim.view_floor, 2, "the view goes upstairs with them")
+	_runner.assert_eq(sim.camera.position, watched.street_pos(), "and the camera stays over their building")
+
+	sim.set_view_floor(0)
+	_runner.assert_true(sim.camera.followed_agent == null, "choosing a floor by hand stops following")
+	sim.step_frame(0.05)
+	_runner.assert_eq(sim.view_floor, 0, "and stays chosen")
+
+	sim.camera.follow_agent(watched)
+	sim.step_frame(0.05)
+	watched.stats.hp = 0.0
+	sim._remove_dead(sim.ai_scheduler.collect_dead(sim.spatial_grid))
+	sim.step_frame(0.05)
+	_runner.assert_eq(sim.view_floor, 2, "the followed one dies upstairs: the view stays there")
+	_runner.assert_true(sim.camera.followed_agent == null, "nobody is followed")
+	_key(sim, KEY_Q)
+	_runner.assert_eq(sim.view_floor, 1, "and floors can still be changed")
+
+	var again: Agent = _place(sim, 0, hospital, 2, Vector2i(3, 3))
+	sim.camera.follow_agent(again)
+	sim.step_frame(0.05)
+	sim.start_new_simulation()
+	sim.step_frame(0.05)
+	_runner.assert_eq(sim.view_floor, 0, "restart while watching floor 3: back to floor 1")
+	_runner.assert_true(sim.camera.followed_agent == null, "following no one")
+	_close_sim(sim)
+
+
+func _test_upstairs_nameplate() -> void:
+	var sim := _paused_sim()
+	var hospital: BuildingZone = _of(sim, "中央醫院")
+	sim.step_frame(0.05)
+	_runner.assert_eq(sim.debug_overlay.upstairs_note("中央醫院"), "", "nobody upstairs: just the name")
+	for i: int in range(23):
+		_place(sim, i, hospital, 1 + i % 2, Vector2i(2 + i % 8, 2 + i / 8))
+	sim.step_frame(0.05)
+	_runner.assert_eq(sim.debug_overlay.upstairs_note("中央醫院"), "樓上 23 人", "the plate counts the people upstairs")
+	for i: int in range(23, 27):
+		var zombie: Agent = _place(sim, i, hospital, 2, Vector2i(2 + i - 23, 6))
+		zombie.stats.role = AgentStats.Role.ZOMBIE
+	sim.step_frame(0.05)
+	_runner.assert_eq(sim.debug_overlay.upstairs_note("中央醫院"), "樓上 23 人・殭屍 4", "and the zombies among them")
+	sim.set_view_floor(1)
+	_runner.assert_eq(sim.debug_overlay.upstairs_note("中央醫院"), "", "looking upstairs there is no need to say")
+	_close_sim(sim)

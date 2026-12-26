@@ -11,6 +11,9 @@ const BOX_SIZE: Vector2 = Vector2(12.0, 10.0)
 
 var kind: int = Kind.WEAPON
 var uses_left: int = USES
+## Which floor it lies on, and how far from there it is drawn: upstairs crates show in their building.
+var floor_index: int = 0
+var draw_offset: Vector2 = Vector2.ZERO
 
 
 ## Refills the crate as the given kind.
@@ -46,6 +49,7 @@ func use_by(agent: Agent) -> bool:
 
 
 func _draw() -> void:
+	draw_set_transform(draw_offset)
 	var box := Rect2(-BOX_SIZE * 0.5, BOX_SIZE)
 	if kind == Kind.MEDICINE:
 		draw_rect(box, Color(0.95, 0.96, 0.97))

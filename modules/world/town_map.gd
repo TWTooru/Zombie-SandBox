@@ -24,7 +24,12 @@ const TILE_TRANSIT_FLOOR: int = 13
 const TILE_FARM_FLOOR: int = 14
 const TILE_FARMLAND: int = 15
 
-const ATLAS_TILE_COUNT: int = 16
+const TILE_STAIRS_UP: int = 16
+const TILE_STAIRS_DOWN: int = 17
+
+const ATLAS_TILE_COUNT: int = 18
+## How the rest of the town looks while an upper floor is being looked at.
+const DIMMED := Color(0.5, 0.5, 0.58)
 ## Everything from here down is upstairs rooms, not street.
 const STREET_HEIGHT_PX: float = float(MAP_HEIGHT_TILES * TILE_SIZE)
 
@@ -76,6 +81,11 @@ var farmland_rect: Rect2i = Rect2i()
 var landmarks: Array[Dictionary] = []
 var nav_grid: NavigationGrid = NavigationGrid.new()
 var tile_layer: TileMapLayer = null
+## Drawn over the buildings: [0] the stairs on the ground floor, [f] the whole of floor f.
+var floor_layers: Array[TileMapLayer] = []
+## Which floor is being looked at; 0 is the ground.
+var view_floor: int = 0
+var _tall_buildings: Array[BuildingZone] = []
 
 var _atlas_cols: int = ATLAS_TILE_COUNT
 var _atlas_tile_count: int = ATLAS_TILE_COUNT
@@ -147,6 +157,75 @@ func generate_town(seed_value: int, tileset_texture: Texture2D = null) -> void:
 			tile_layer.set_cell(tile, 0, _atlas_coords(kind))
 			if kind == TILE_GRASS or kind == TILE_ROAD or kind == TILE_BRIDGE or kind == TILE_FARMLAND:
 				_open_walkable_tiles.append(tile)
+	_paint_floors()
+
+
+## Upstairs rooms are drawn where their building stands, one layer a floor.
+func _paint_floors() -> void:
+	if floor_layers.is_empty():
+		for i: int in range(UpperFloors.MAX_FLOORS):
+			var layer := TileMapLayer.new()
+			layer.name = "FloorLayer%d" % i
+			add_child(layer)
+			floor_layers.append(layer)
+	for layer: TileMapLayer in floor_layers:
+		layer.clear()
+		layer.tile_set = tile_layer.tile_set
+	_tall_buildings.clear()
+	for building: BuildingZone in buildings:
+		if building.floor_count == 1:
+			continue
+		_tall_buildings.append(building)
+		var wall: Vector2i = tile_layer.get_cell_atlas_coords(building.tile_rect.position)
+		var ground: Vector2i = _atlas_coords(_floor_tile_for_type(building.building_type))
+		for f: int in range(building.floor_count):
+			var stair_kind: int = TILE_STAIRS_UP if f < building.floor_count - 1 else TILE_STAIRS_DOWN
+			var stair: Vector2i = building.stairs[0]
+			floor_layers[f].set_cell(stair, 0, _atlas_coords(stair_kind))
+			if f == 0:
+				continue
+			var room := Vector2i(building.floor_rects[f].position) / TILE_SIZE
+			for y: int in range(building.tile_rect.size.y):
+				for x: int in range(building.tile_rect.size.x):
+					var tile: Vector2i = building.tile_rect.position + Vector2i(x, y)
+					if tile == stair:
+						continue
+					var solid: bool = nav_grid.human_astar.is_point_solid(room + Vector2i(x, y))
+					floor_layers[f].set_cell(tile, 0, wall if solid else ground)
+	show_floor(view_floor)
+
+
+## Draws the floor being looked at over its buildings and dims everything else.
+func show_floor(floor_index: int) -> void:
+	view_floor = floor_index
+	var rest: Color = DIMMED if floor_index > 0 else Color.WHITE
+	if tile_layer != null:
+		tile_layer.modulate = rest
+	for i: int in range(floor_layers.size()):
+		floor_layers[i].visible = i == 0 or i == floor_index
+		floor_layers[i].modulate = rest if i == 0 else Color.WHITE
+
+
+## Shows, dims, or hides something standing at `pos` on floor `floor_index`, given the floor looked at.
+func apply_view(item: CanvasItem, floor_index: int, pos: Vector2) -> void:
+	if floor_index == view_floor:
+		item.visible = true
+		item.modulate = Color.WHITE
+	elif floor_index > 0:
+		item.visible = false
+	else:
+		# The ground is hidden only where the floor being shown lies over it.
+		var over: BuildingZone = tall_building_at(pos)
+		item.visible = over == null or over.floor_count <= view_floor
+		item.modulate = DIMMED
+
+
+## The building with upper floors standing at this street spot, or null.
+func tall_building_at(street: Vector2) -> BuildingZone:
+	for building: BuildingZone in _tall_buildings:
+		if building.world_rect.has_point(street):
+			return building
+	return null
 
 
 func _paint_perimeter_walls(tile_kinds: Array[int]) -> void:
@@ -678,6 +757,8 @@ func _atlas_coords(tile_index: int) -> Vector2i:
 				idx = TILE_ARMORY_FLOOR
 			TILE_FARM_FLOOR:
 				idx = TILE_HOUSE_FLOOR
+			TILE_STAIRS_UP, TILE_STAIRS_DOWN:
+				idx = TILE_HOSPITAL_FLOOR
 			_:
 				idx = TILE_GRASS
 	idx = clampi(idx, 0, _atlas_tile_count - 1)
@@ -703,6 +784,8 @@ func _create_fallback_tileset_texture() -> ImageTexture:
 		Color(0.42, 0.45, 0.50), # 13: transit floor
 		Color(0.56, 0.38, 0.21), # 14: farm floor
 		Color(0.31, 0.21, 0.13), # 15: farmland
+		Color(0.80, 0.76, 0.62), # 16: stairs up
+		Color(0.16, 0.14, 0.14), # 17: stairs down
 	]
 	for idx in range(ATLAS_TILE_COUNT):
 		var ox: int = idx * TILE_SIZE
@@ -730,6 +813,8 @@ func _create_fallback_tileset_texture() -> ImageTexture:
 					col = base.darkened(0.35)
 				elif idx == TILE_DOOR_BROKEN and ((px + py) % 3 == 0):
 					col = base.lightened(0.20)
+				elif (idx == TILE_STAIRS_UP or idx == TILE_STAIRS_DOWN) and py % 3 == 2:
+					col = base.darkened(0.35)
 				img.set_pixel(ox + px, py, col)
 	return ImageTexture.create_from_image(img)
 

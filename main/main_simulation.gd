@@ -28,6 +28,8 @@ var param_drawer: ParamDrawer = null
 var inspector_and_log: InspectorAndLog = null
 var dead_count: int = 0
 var town_life: TownLife = null
+## Which floor of the town is on screen; 0 is the ground.
+var view_floor: int = 0
 
 var _agents_container: Node2D = null
 var _ui_layer: CanvasLayer = null
@@ -82,12 +84,33 @@ func _unhandled_input(event: InputEvent) -> void:
 			_mark_input_handled()
 	elif event is InputEventKey and event.is_pressed() and not event.is_echo():
 		var keycode: Key = (event as InputEventKey).keycode
-		if keycode >= KEY_1 and keycode <= KEY_9:
+		if keycode == KEY_E or keycode == KEY_Q:
+			set_view_floor(view_floor + (1 if keycode == KEY_E else -1))
+			_mark_input_handled()
+		elif keycode >= KEY_1 and keycode <= KEY_9:
 			god_toolbar.select(keycode - KEY_1)
 			_mark_input_handled()
 		elif keycode == KEY_ESCAPE:
 			god_toolbar.select(GodPowers.Power.OBSERVE)
 			_mark_input_handled()
+
+
+## Shows one floor of the whole town. Choosing by hand lets go of whoever the camera was following.
+func set_view_floor(floor_index: int, by_player: bool = true) -> void:
+	var wanted: int = clampi(floor_index, 0, UpperFloors.MAX_FLOORS - 1)
+	if wanted == view_floor:
+		return
+	view_floor = wanted
+	if by_player:
+		camera.clear_follow()
+	town_map.show_floor(wanted)
+	supply_manager.refresh_view()
+	sound_wave_renderer.view_floor = wanted
+	debug_overlay.view_floor = wanted
+	hud.floor_buttons.show_floor(wanted)
+	for agent: Agent in agents:
+		if is_instance_valid(agent) and agent.visual != null:
+			town_map.apply_view(agent.visual, agent.floor_index, agent.position)
 
 
 ## Looks at whoever is there, or failing that at the building around that spot.
@@ -216,6 +239,7 @@ func _build_subtree() -> void:
 	supply_manager = SupplyManager.new()
 	supply_manager.name = "SupplyManager"
 	supply_manager.z_index = 3
+	supply_manager.town = town_map
 	add_child(supply_manager)
 
 	god_cursor = GodCursor.new()
@@ -270,6 +294,7 @@ func _build_subtree() -> void:
 	hud.offset_right = -8.0
 	hud.offset_bottom = 50.0
 	_ui_root.add_child(hud)
+	hud.floor_buttons.floor_chosen.connect(set_view_floor)
 
 	param_drawer = ParamDrawer.new()
 	param_drawer.name = "ParamDrawer"
@@ -371,7 +396,9 @@ func start_new_simulation() -> void:
 	inspector_and_log.inspect_agent(null)
 	hud.hide_outcome_banner()
 	camera.clear_follow()
+	set_view_floor(0, false)
 	debug_overlay.selected_agent = null
+	debug_overlay.set_upstairs({})
 
 	if _tileset_texture == null:
 		_tileset_texture = PixelArtGenerator.create_town_tileset_texture()
@@ -455,6 +482,12 @@ func step_frame(real_delta: float) -> void:
 			"hour": clock.current_hour,
 		}
 		_remove_dead(ai_scheduler.step_simulation(sim_seconds_delta, sim_hours_delta, ctx))
+
+	# The view goes up and down stairs with whoever is being followed.
+	if camera.followed_agent != null and is_instance_valid(camera.followed_agent):
+		var followed := camera.followed_agent as Agent
+		if followed != null:
+			set_view_floor(followed.floor_index, false)
 
 	var is_sim_running: bool = sim_speed > 0.0
 	_update_agent_visuals(real_delta, is_sim_running)
@@ -698,11 +731,25 @@ func _spawn_single_agent(agent_id: int, role: int, world_pos: Vector2, bus: SimE
 
 
 func _update_agent_visuals(real_delta: float, is_sim_running: bool) -> void:
+	var upstairs: Dictionary = {}
 	for agent: Agent in agents:
 		if not is_instance_valid(agent) or agent.is_queued_for_deletion():
 			continue
 		if agent.visual == null or agent.stats == null:
 			continue
+		# Upstairs rooms are never drawn where they are: everyone shows in their building.
+		if agent.visual.position != -agent.floor_offset:
+			agent.visual.position = -agent.floor_offset
+		town_map.apply_view(agent.visual, agent.floor_index, agent.position)
+		if agent.floor_index > 0:
+			var home_of: BuildingZone = town_map.tall_building_at(agent.street_pos())
+			if home_of != null:
+				var counts: Vector2i = upstairs.get(home_of.building_name, Vector2i.ZERO)
+				if agent.stats.role == AgentStats.Role.ZOMBIE:
+					counts.y += 1
+				else:
+					counts.x += 1
+				upstairs[home_of.building_name] = counts
 		var is_moving: bool = false
 		var facing_x: float = 0.0
 		if is_sim_running and not agent.stats.is_converting and agent.stats.hp > 0.0:
@@ -721,6 +768,7 @@ func _update_agent_visuals(real_delta: float, is_sim_running: bool) -> void:
 			agent.visual.set_raiding(agent.raid != null and agent.stats.role != AgentStats.Role.ZOMBIE
 				and (agent.stats.state_name == &"RAID" or agent.stats.state_name == &"FIGHT"))
 		agent.visual.update_animation(real_delta, is_moving, facing_x, agent.stats.is_converting)
+	debug_overlay.set_upstairs(upstairs)
 
 
 func _connect_signals() -> void:

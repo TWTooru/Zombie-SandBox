@@ -6,11 +6,14 @@ extends Node2D
 const RING_POINTS: int = 48
 const RING_WIDTH: float = 2.0
 const BOLT_SECONDS: float = 0.35
+const OTHER_FLOOR_ALPHA: float = 0.4
 const BOLT_POINTS: PackedVector2Array = [
 	Vector2(10, -112), Vector2(-4, -80), Vector2(8, -72), Vector2(-8, -40), Vector2(4, -34), Vector2(0, 0),
 ]
 
 var sound_manager: SoundManager = null
+## Waves from other floors are drawn faint.
+var view_floor: int = 0
 var enabled: bool = true:
 	set(value):
 		if enabled != value:
@@ -30,7 +33,7 @@ func _draw() -> void:
 	# The bolt is the strike itself, so it shows even with sound waves switched off.
 	for sound: Dictionary in sound_manager.get_active_sounds():
 		if sound.get("kind") == &"thunder" and float(sound.get("elapsed", 0.0)) < BOLT_SECONDS:
-			_draw_bolt(to_local(sound.get("pos", Vector2.ZERO)))
+			_draw_bolt(to_local(sound.get("street", sound.get("pos", Vector2.ZERO))))
 	if not enabled:
 		return
 
@@ -44,7 +47,9 @@ func _draw() -> void:
 		var progress: float = clampf(elapsed / duration, 0.0, 1.0)
 		var alpha: float = clampf(1.0 - progress, 0.0, 1.0)
 		var current_radius: float = maxf(2.0, max_radius * progress)
-		var pos: Vector2 = to_local(sound.get("pos", Vector2.ZERO))
+		var pos: Vector2 = to_local(sound.get("street", sound.get("pos", Vector2.ZERO)))
+		if int(sound.get("floor", 0)) != view_floor:
+			alpha *= OTHER_FLOOR_ALPHA
 		var kind: StringName = sound.get("kind", &"footsteps")
 		var color: Color = _color_for_kind(kind, alpha)
 		draw_arc(pos, current_radius, 0.0, TAU, RING_POINTS, color, RING_WIDTH, true)

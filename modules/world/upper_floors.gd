@@ -11,6 +11,7 @@ const GAP_TILES: int = 12
 const STAIR_DOOR_TILES: int = 6
 ## The tallest building footprint that can have floors, the prison's, and the rim below the rooms.
 const EXTRA_ROWS: int = GAP_TILES + 22 + 1
+const MAX_FLOORS: int = 3
 const FLOORS_BY_NAME: Dictionary = {"中央醫院": 3, "市區警局": 2, "高牆監獄": 2, "大型量販超市": 2}
 
 
