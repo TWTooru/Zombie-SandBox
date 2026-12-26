@@ -17,6 +17,7 @@ var _flash_timer: float = 0.0
 var _tracer_timer: float = 0.0
 var _tracer_end_local: Vector2 = Vector2.ZERO
 var _carrying: bool = false
+var _raiding: bool = false
 
 
 func _init() -> void:
@@ -46,6 +47,14 @@ func set_carrying(carrying: bool) -> void:
 	if carrying == _carrying:
 		return
 	_carrying = carrying
+	queue_redraw()
+
+
+## A small red mark overhead on anyone out raiding or fighting.
+func set_raiding(raiding: bool) -> void:
+	if raiding == _raiding:
+		return
+	_raiding = raiding
 	queue_redraw()
 
 
@@ -107,6 +116,8 @@ func show_shot_tracer(to_global_pos: Vector2) -> void:
 
 
 func _draw() -> void:
+	if _raiding:
+		draw_rect(Rect2(-1.5, -12.0, 3.0, 3.0), Color(0.93, 0.22, 0.18))
 	if _carrying:
 		var behind: float = 3.0 if sprite.flip_h else -7.0
 		draw_rect(Rect2(behind, -3.0, 4.0, 4.0), Color(0.55, 0.38, 0.20))

@@ -12,7 +12,8 @@ const WALKING_HOURS_PER_DAY: float = 16.0
 const VACANT_GUESS: float = LifeRules.CARRY_MAX
 
 
-## Returns {"task", "target" (may be null), "scores": Task -> score, "targets": Task -> target}.
+## Returns {"task", "target" (may be null), "scores": Task -> score,
+## "targets": Task -> target, "terms": Task -> {reason: part of the score}}.
 static func choose(
 	agent: Agent,
 	life: TownLife,
@@ -25,8 +26,11 @@ static func choose(
 	if home != null and life.is_at_home(agent):
 		life.share_news(agent)
 
-	var scores: Dictionary = {Task.WANDER: LifeRules.WANDER_SCORE}
-	var targets: Dictionary = {Task.WANDER: null}
+	var scores: Dictionary = {}
+	var targets: Dictionary = {}
+	var terms: Dictionary = {}
+	var book: Array[Dictionary] = [scores, targets, terms]
+	_offer(book, Task.WANDER, null, {"idle": LifeRules.WANDER_SCORE})
 	var hungry: float = clampf(agent.stats.hunger / LifeRules.WEAK, 0.0, 1.0)
 	var wounded: bool = agent.stats.hp < LifeRules.WOUNDED_HP
 	var starving: bool = agent.stats.hunger >= LifeRules.HUNGRY
@@ -41,23 +45,20 @@ static func choose(
 			var store: BuildingZone = best_supply(agent, life, town, day_float)
 			if store != null:
 				var lack: float = clampf(1.0 - stock / residents / LifeRules.TARGET_DAYS, 0.0, 1.0)
-				scores[Task.FETCH_FOOD] = LifeRules.FETCH_LACK * lack + LifeRules.FETCH_HUNGER * hungry \
-					+ LifeRules.FETCH_NERVE * agent.stats.nerve - _penalty(agent, store)
-				targets[Task.FETCH_FOOD] = store
+				_offer(book, Task.FETCH_FOOD, store, {"lack": LifeRules.FETCH_LACK * lack, "hunger": LifeRules.FETCH_HUNGER * hungry,
+					"nerve": LifeRules.FETCH_NERVE * agent.stats.nerve, "distance": -_penalty(agent, store)})
 
 		var house: BuildingZone = home.building
 		if not danger_outside:
 			if house.building_type == BuildingZone.BuildingType.FARM and not wounded and agent.stats.hunger < LifeRules.STARVING:
-				scores[Task.FARM] = LifeRules.FARM_SCORE + LifeRules.FARM_FITNESS * agent.stats.fitness
-				targets[Task.FARM] = house
+				_offer(book, Task.FARM, house, {"duty": LifeRules.FARM_SCORE, "fitness": LifeRules.FARM_FITNESS * agent.stats.fitness})
 			if house.door_hp < house.max_door_hp and _menders(home, agent) < LifeRules.MAX_MENDERS:
-				scores[Task.REPAIR] = LifeRules.BREACHED_SCORE if house.is_breached() else \
-					LifeRules.DAMAGED_SCORE * (1.0 - house.door_hp / house.max_door_hp) + LifeRules.DAMAGED_SKILL * agent.stats.skill
-				targets[Task.REPAIR] = house
+				_offer(book, Task.REPAIR, house, {"breached": LifeRules.BREACHED_SCORE} if house.is_breached() else {
+					"damaged": LifeRules.DAMAGED_SCORE * (1.0 - house.door_hp / house.max_door_hp), "skill": LifeRules.DAMAGED_SKILL * agent.stats.skill})
 
 		if (wounded or agent.stats.hunger >= LifeRules.WEAK) and not pantry_empty:
-			scores[Task.REST] = LifeRules.REST_WOUNDED_SCORE if wounded else LifeRules.REST_WEAK_SCORE
-			targets[Task.REST] = _resting_place(agent, town, house)
+			_offer(book, Task.REST, _resting_place(agent, town, house),
+				{"wounded": LifeRules.REST_WOUNDED_SCORE} if wounded else {"weak": LifeRules.REST_WEAK_SCORE})
 
 	# Nothing left and nowhere to get more: a neighbour might spare some.
 	if home != null and not scores.has(Task.FETCH_FOOD) and (not danger_outside or starving):
@@ -66,26 +67,23 @@ static func choose(
 		if days < SocialRules.ASK_BELOW_DAYS:
 			var neighbour: BuildingZone = best_neighbour(agent, town, day_float)
 			if neighbour != null:
-				scores[Task.ASK_HELP] = SocialRules.ASK_LACK * clampf(1.0 - days / LifeRules.TARGET_DAYS, 0.0, 1.0) \
-					+ SocialRules.ASK_HUNGER * hungry + SocialRules.ASK_TRUST * agent.stats.trust - _penalty(agent, neighbour)
-				targets[Task.ASK_HELP] = neighbour
+				_offer(book, Task.ASK_HELP, neighbour, {"lack": SocialRules.ASK_LACK * clampf(1.0 - days / LifeRules.TARGET_DAYS, 0.0, 1.0),
+					"hunger": SocialRules.ASK_HUNGER * hungry, "trust": SocialRules.ASK_TRUST * agent.stats.trust, "distance": -_penalty(agent, neighbour)})
 
 	var fed_up: bool = home != null and agent.stats.grievance >= SocialRules.LEAVE_GRIEVANCE
 	var can_move: bool = home == null or fed_up or (pantry_empty and not scores.has(Task.FETCH_FOOD))
 	if can_move and (not danger_outside or starving):
 		var new_home: BuildingZone = best_new_home(agent, life, town, day_float)
 		if new_home != null:
-			scores[Task.MOVE] = LifeRules.HOMELESS_SCORE if home == null else \
-				LifeRules.MOVE_HUNGER * hungry + LifeRules.MOVE_TRUST * agent.stats.trust \
-				+ SocialRules.MOVE_GRIEVANCE_WEIGHT * agent.stats.grievance - _penalty(agent, new_home)
-			targets[Task.MOVE] = new_home
+			_offer(book, Task.MOVE, new_home, {"homeless": LifeRules.HOMELESS_SCORE} if home == null else {
+				"hunger": LifeRules.MOVE_HUNGER * hungry, "trust": LifeRules.MOVE_TRUST * agent.stats.trust,
+				"grievance": SocialRules.MOVE_GRIEVANCE_WEIGHT * agent.stats.grievance, "distance": -_penalty(agent, new_home)})
 
 	if int(fmod(day_float, 1.0) * 24.0 + 0.001) >= SocialRules.STEAL_HOUR and Thievery.tempted(agent) and not danger_outside:
 		var mark: BuildingZone = best_mark(agent, life, town, day_float)
 		if mark != null:
-			scores[Task.STEAL] = SocialRules.STEAL_SCORE_HUNGER * hungry \
-				+ SocialRules.STEAL_SCORE_CONSCIENCE * (1.0 - agent.stats.conscience) - _penalty(agent, mark)
-			targets[Task.STEAL] = mark
+			_offer(book, Task.STEAL, mark, {"hunger": SocialRules.STEAL_SCORE_HUNGER * hungry,
+				"low_conscience": SocialRules.STEAL_SCORE_CONSCIENCE * (1.0 - agent.stats.conscience), "distance": -_penalty(agent, mark)})
 
 	var best: int = Task.WANDER
 	var best_score: float = -INF
@@ -94,7 +92,28 @@ static func choose(
 		if total > best_score:
 			best_score = total
 			best = task
-	return {"task": best, "target": targets[best], "scores": scores, "targets": targets}
+	return {"task": best, "target": targets[best], "scores": scores, "targets": targets, "terms": terms}
+
+
+## Puts an option on the table; its score is the sum of its reasons.
+static func _offer(book: Array[Dictionary], task: int, target: BuildingZone, parts: Dictionary) -> void:
+	var total: float = 0.0
+	for part: float in parts.values():
+		total += part
+	book[0][task] = total
+	book[1][task] = target
+	book[2][task] = parts
+
+
+## What the words for a choice are filled in with.
+static func facts(agent: Agent, life: TownLife) -> Dictionary:
+	var home: Household = life.household_of(agent.home)
+	var days: float = 0.0
+	if home != null:
+		days = home.food / float(maxi(home.residents.size(), 1))
+	var stats: AgentStats = agent.stats
+	return {"days": days, "hunger": stats.hunger, "conscience": stats.conscience, "nerve": stats.nerve,
+		"trust": stats.trust, "fitness": stats.fitness, "skill": stats.skill}
 
 
 ## Walking time from `from` to `to`, in days.

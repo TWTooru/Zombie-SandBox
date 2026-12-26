@@ -82,6 +82,7 @@ func run(runner: Node) -> bool:
 	_test_crates_in_main_scene(runner, packed)
 	await _test_god_wiring(runner, packed)
 	_test_feuds(runner, packed)
+	await _test_why(runner, packed)
 	SimConfig.reset_to_defaults()
 	return true
 
@@ -614,3 +615,178 @@ func _test_feuds(runner: Node, packed: PackedScene) -> void:
 		bus.agent_died.disconnect(count)
 		sim.free()
 	runner.assert_eq(stories[0], stories[1], "same seed, same feuds (%s)" % str(stories[0]))
+
+
+## The cards and the log say who is doing what, and why.
+func _test_why(runner: Node, packed: PackedScene) -> void:
+	SimConfig.reset_to_defaults()
+	SimConfig.sim_speed = 0.0
+	var sim: MainSimulation = packed.instantiate()
+	runner.add_child(sim)
+	sim.step_frame(0.1)
+	var panel: InspectorAndLog = sim.inspector_and_log
+	var life: TownLife = sim.town_life
+	var house: BuildingZone = _building_named(sim, "民宅 07")
+	var target: BuildingZone = _building_named(sim, "民宅 12")
+	var farm: BuildingZone = sim.town_map.get_buildings_by_type(BuildingZone.BuildingType.FARM)[0]
+	var home: Household = life.household_of(house)
+	for resident: Agent in home.residents.duplicate():
+		life.leave_home(resident)
+
+	var people: Array[Agent] = []
+	for a: Agent in _humans(sim):
+		if people.size() < 14 and a.home != house and a.home != target:
+			a.position = house.get_outside_door_world_pos()
+			sim.spatial_grid.move(a, a.position)
+			a.current_building = null
+			life.settle(a, house)
+			a.stats.conscience = 0.3 if people.size() < 5 else 0.9
+			a.stats.nerve = 0.6
+			a.stats.hp = 100.0
+			a.stats.hunger = 0.0
+			a.stats.trust = 0.5
+			a.task = -1
+			people.append(a)
+	var boss: Agent = people[0]
+	boss.stats.display_name = "Maya Chen"
+	home.leader = boss
+	home.food = 14.0
+	home.grudges[target.building_id] = 60.0
+	home.favours[farm.building_id] = 30.0
+	var raid: RaidBoard.Raid = life.raid_board.muster(home, target, sim.clock.get_day_float())
+	runner.assert_true(raid != null and raid.party.size() == 5, "leader card: a party of five")
+	for i in range(1, 14):
+		people[i].stats.grievance = 62.0 if i <= 9 else 10.0
+	people[13].stats.conscience = 0.35
+	people[13].stats.grievance = 62.0
+	people[13].stats.grievance_reason = &"unfair"
+	people[9].stats.grievance = 10.0
+
+	panel.inspect_agent(boss)
+	var card: String = panel._inspector_details.text
+	for part: String in ["民宅 07 的頭目", "帶 4 人去搶 民宅 12", "家裡只剩 1 天的糧", "良心低", "和民宅 12 有仇", "良心:0.30", "住戶不滿 9 / 13 人"]:
+		runner.assert_true(card.contains(part), "leader card: %s\n%s" % [part, card])
+	panel.inspect_agent(people[13])
+	card = panel._inspector_details.text
+	for part: String in ["對頭目不滿 62", "分糧不公", "良心:0.35"]:
+		runner.assert_true(card.contains(part), "resident card shows the grudge: %s\n%s" % [part, card])
+
+	panel.inspect_building(house)
+	card = panel._inspector_details.text
+	for part: String in ["頭目 Maya Chen｜自己人先吃", "對頭目不滿 9 / 13 人", "和民宅 12 有仇", "欠%s人情" % farm.building_name]:
+		runner.assert_true(card.contains(part), "building card shows politics: %s\n%s" % [part, card])
+	var lonely: BuildingZone = _building_named(sim, "民宅 03")
+	for resident: Agent in life.household_of(lonely).residents.duplicate().slice(1):
+		life.leave_home(resident)
+	life.household_of(lonely).leader = null
+	panel.inspect_building(lonely)
+	runner.assert_true(panel._inspector_details.text.contains("沒有頭目"), "building card shows politics: nobody in charge")
+
+	sim.step_frame(0.1)
+	panel.inspect_agent(boss)
+	await runner.get_tree().process_frame
+	await runner.get_tree().process_frame
+	runner.assert_true(panel.get_parent().get_combined_minimum_size().y <= 720.0 - 64.0, "cards fit the panel")
+	runner.assert_true(panel._log_text.size.y >= 130.0, "cards fit the panel: the log keeps its room (%.0f)" % panel._log_text.size.y)
+
+	# Paused, so nobody has set off yet; put the captain on the road by hand.
+	boss.stats.state_name = &"RAID"
+	sim.step_frame(0.0)
+	runner.assert_true(boss.visual._raiding and not people[13].visual._raiding, "raiders carry a red mark")
+
+	# The card follows the person through every change.
+	life.raid_board.disband(raid)
+	life.raid_board.forget(boss)
+	boss.task = -1
+	boss.reasons = PackedStringArray(["膽子大"])
+	boss.task = LifePlanner.Task.WANDER
+	boss.stats.state_name = &"IDLE_WANDER"
+	panel.inspect_agent(boss)
+	runner.assert_true(panel._inspector_details.text.contains("為什麼：膽子大"), "card survives changes: a reason shown")
+	life.settle(boss, lonely)
+	sim.step_frame(0.0)
+	card = panel._inspector_details.text
+	runner.assert_true(card.contains("家：民宅 03") and not card.contains("為什麼") and not card.contains("的頭目"), "card survives changes: moved\n%s" % card)
+	life.household_of(lonely).leader = boss
+	sim.step_frame(0.0)
+	runner.assert_true(panel._inspector_details.text.contains("民宅 03 的頭目"), "card survives changes: now in charge")
+	boss.stats.is_infected = true
+	boss.stats.conversion_hours_left = 0.0
+	boss.reasons = PackedStringArray(["膽子大"])
+	boss.tick_conversion(0.1, AgentStats.Mutation.NORMAL, 1.0)
+	sim.step_frame(0.0)
+	card = panel._inspector_details.text
+	runner.assert_true(not card.contains("為什麼") and not card.contains("家："), "card survives changes: turned\n%s" % card)
+	_test_story_lines(runner, sim)
+	sim.free()
+
+
+func _test_story_lines(runner: Node, sim: MainSimulation) -> void:
+	var life: TownLife = sim.town_life
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9
+	var lines: Array[String] = []
+	life.logged.connect(func(_key: String, text: String) -> void: lines.append(text))
+	var house: BuildingZone = null
+	for b: BuildingZone in sim.town_map.get_buildings_by_type(BuildingZone.BuildingType.HOUSE):
+		var household: Household = life.household_of(b)
+		if household.residents.size() >= 5 and household.residents.all(func(a: Agent) -> bool: return a.stats.role != AgentStats.Role.ZOMBIE):
+			house = b
+			break
+	var home: Household = life.household_of(house)
+	for resident: Agent in home.residents:
+		resident.position = house.get_outside_door_world_pos()
+		resident.stats.grievance = 90.0
+		resident.stats.nerve = 0.65
+	home.leader = home.residents[0]
+	home.leader.stats.conscience = 0.7
+	for i in range(100):
+		if Leadership.try_overthrow(home, life, 100.0 + i * 6.0, rng) != &"":
+			break
+	runner.assert_eq(lines.filter(func(t: String) -> bool: return "推翻" in t).size(), 1, "log tells the story: an overthrow")
+
+	lines.clear()
+	var outcast: Agent = home.residents[1]
+	Leadership.exile(home, outcast, life)
+	runner.assert_eq(lines.filter(func(t: String) -> bool: return "趕走了" in t).size(), 1, "log tells the story: an exile")
+
+	home.food = 500.0
+	var thief: Agent = outcast
+	thief.stats.hunger = 9.0
+	var caught := false
+	var unseen := false
+	for _i in range(300):
+		lines.clear()
+		thief.stats.carried_food = 0.0
+		home.food = 500.0
+		match Thievery.steal(thief, home, life, rng):
+			&"unseen":
+				unseen = lines.size() == 1 and not thief.stats.display_name in lines[0]
+			&"caught":
+				caught = lines.filter(func(t: String) -> bool: return "偷糧被" in t and thief.stats.display_name in t).size() == 1
+		if caught and unseen:
+			break
+	runner.assert_true(caught, "log tells the story: a thief caught")
+	runner.assert_true(unseen, "log tells the story: an unseen theft names nobody")
+
+	var raiders: Household = null
+	for b: BuildingZone in sim.town_map.get_buildings_by_type(BuildingZone.BuildingType.HOUSE):
+		if b != house and life.household_of(b).residents.size() >= 5:
+			raiders = life.household_of(b)
+			break
+	for resident: Agent in raiders.residents:
+		resident.position = raiders.building.get_outside_door_world_pos()
+		resident.stats.conscience = 0.3
+		resident.stats.nerve = 0.8
+		resident.stats.hp = 100.0
+		resident.stats.hunger = 0.0
+	for resident: Agent in home.residents:
+		resident.position += Vector2(2000.0, 0.0)
+	var raid: RaidBoard.Raid = life.raid_board.muster(raiders, house, 200.0)
+	for member: Agent in raid.party:
+		member.position = house.get_outside_door_world_pos()
+		member.current_building = null
+	lines.clear()
+	life.raid_board.tick(200.0, rng)
+	life.raid_board.tick(200.01, rng)
+	runner.assert_eq(lines.filter(func(t: String) -> bool: return "搶" in t).size(), 1, "log tells the story: one line for one raid %s" % str(lines))

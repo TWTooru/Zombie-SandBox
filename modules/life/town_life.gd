@@ -92,6 +92,7 @@ func leave_home(agent: Agent) -> void:
 	_remove_resident(household, agent)
 	agent.last_home_id = agent.home.building_id
 	agent.home = null
+	agent.reasons = PackedStringArray()
 	if household.residents.is_empty():
 		logged.emit("moved|%d" % household.building.building_id, "%s的住戶全部搬走了" % household.building.building_name)
 
@@ -108,6 +109,8 @@ func forget(agent: Agent) -> void:
 		lost_food += carried
 	if household != null:
 		_remove_resident(household, agent)
+		if household.residents.is_empty():
+			logged.emit("moved|%d" % household.building.building_id, "%s沒有人住了" % household.building.building_name)
 	agent.home = null
 
 

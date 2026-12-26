@@ -88,6 +88,7 @@ static func _decide(agent: Agent, life: TownLife, town: TownMap, day_float: floa
 	var choice: Dictionary = LifePlanner.choose(agent, life, town, day_float, rng, danger)
 	agent.task = choice["task"]
 	agent.task_target = choice["target"]
+	agent.reasons = Reasons.explain(choice["terms"][agent.task], LifePlanner.facts(agent, life))
 	agent.decided_day = int(floor(day_float))
 	if agent.task == LifePlanner.Task.FETCH_FOOD or agent.task == LifePlanner.Task.ASK_HELP:
 		_pack_for_the_trip(agent, life)
@@ -136,6 +137,7 @@ static func _finish(agent: Agent, life: TownLife) -> void:
 	agent.task = -1
 	agent.task_target = null
 	agent.hauling = false
+	agent.reasons = PackedStringArray()
 
 
 static func _fetch(agent: Agent, life: TownLife, town: TownMap, day_float: float) -> void:
@@ -186,6 +188,7 @@ static func _consider_theft(agent: Agent, life: TownLife, town: TownMap, day_flo
 	_finish(agent, life)
 	agent.task = LifePlanner.Task.STEAL
 	agent.task_target = choice["targets"][LifePlanner.Task.STEAL]
+	agent.reasons = Reasons.explain(choice["terms"][LifePlanner.Task.STEAL], LifePlanner.facts(agent, life))
 
 
 static func _steal(agent: Agent, life: TownLife, town: TownMap, day_float: float, rng: RandomNumberGenerator) -> void:

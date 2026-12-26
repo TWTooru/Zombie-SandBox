@@ -212,6 +212,7 @@ static func _send_away(household: Household, agent: Agent, life: TownLife, why: 
 	agent.task_target = null
 	agent.hauling = false
 	agent.lodging = null
+	agent.reasons = PackedStringArray()
 
 
 static func add_grievance(agent: Agent, amount: float, reason: StringName) -> void:

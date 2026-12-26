@@ -675,6 +675,7 @@ func _update_agent_visuals(real_delta: float, is_sim_running: bool) -> void:
 				is_moving = true
 				facing_x = agent.path[agent.path_index].x - agent.position.x
 		agent.visual.set_carrying(agent.stats.role != AgentStats.Role.ZOMBIE and agent.stats.carried_food >= 1.0)
+		agent.visual.set_raiding(agent.stats.role != AgentStats.Role.ZOMBIE and (agent.stats.state_name == &"RAID" or agent.stats.state_name == &"FIGHT"))
 		agent.visual.update_animation(real_delta, is_moving, facing_x, agent.stats.is_converting)
 
 

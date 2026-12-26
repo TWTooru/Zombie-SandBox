@@ -135,10 +135,32 @@ func muster(household: Household, target: BuildingZone, day_float: float) -> Rai
 		member.task = LifePlanner.Task.RAID
 		member.task_target = target
 		member.hauling = false
+		member.reasons = _why(household, member, leader, target)
 	for resident: Agent in household.residents:
 		if resident != leader and resident.stats.conscience >= SocialRules.UPRIGHT_CONSCIENCE:
 			Leadership.add_grievance(resident, SocialRules.GRIEVANCE_RAID, &"raid")
 	return raid
+
+
+## The leader goes for what moved them; the others because they were asked and were willing.
+func _why(household: Household, member: Agent, leader: Agent, target: BuildingZone) -> PackedStringArray:
+	var heads: float = household.residents.size()
+	var hunger: float = 0.0
+	for resident: Agent in household.residents:
+		hunger += resident.stats.hunger
+	var facts: Dictionary = LifePlanner.facts(member, _life())
+	facts["enemy"] = target.building_name
+	var terms: Dictionary = {"low_conscience": SocialRules.RAID_CONSCIENCE - member.stats.conscience}
+	if member == leader:
+		terms["lack"] = SocialRules.RAID_URGE_LACK * maxf(0.0, 1.0 - household.food / heads / SocialRules.RAID_BELOW_DAYS)
+		terms["household_hunger" if member.stats.hunger < 1.0 and hunger / heads >= LifeRules.HUNGRY else "hunger"] = \
+			SocialRules.RAID_URGE_HUNGER * hunger / heads / LifeRules.WEAK
+		terms["grudge"] = float(household.grudges.get(target.building_id, 0.0)) * SocialRules.RAID_URGE_GRUDGE
+	else:
+		# Being asked outweighs the rest.
+		terms["called"] = 1.0
+		terms["hunger"] = SocialRules.RAID_URGE_HUNGER * member.stats.hunger / LifeRules.WEAK
+	return Reasons.explain(terms, facts)
 
 
 ## What the household's side of the fight is worth, helped by a door that still holds.

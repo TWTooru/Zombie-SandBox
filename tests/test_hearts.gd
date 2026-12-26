@@ -41,6 +41,7 @@ func run(runner: Node) -> bool:
 	_test_theft()
 	_test_punishment()
 	_test_night_work()
+	_test_reasons()
 
 	_end_scene()
 	_town.free()
@@ -479,6 +480,8 @@ func _test_help() -> void:
 		_day = 2.0 + 8.0 / 24.0
 		var choice: Dictionary = LifePlanner.choose(asker, _life, _town, _day, _rng, false)
 		_runner.assert_true(choice["task"] == LifePlanner.Task.ASK_HELP and choice["target"] == near, "help is asked in person: chosen")
+		var told: Array[String] = []
+		_life.logged.connect(func(_key: String, text: String) -> void: told.append(text))
 		var asked := _run_hours(30.0, func() -> bool: return asker.known_empty.has(near.building_id) if refused \
 			else _life.household_of(poor_house).food > 0.0)
 		_runner.assert_true(asked, "help is asked in person: they went and came back (refused %s)" % refused)
@@ -490,6 +493,7 @@ func _test_help() -> void:
 			# Allow for a morning or two of fading on the way home.
 			var owed: float = _life.household_of(poor_house).favours.get(near.building_id, 0.0)
 			_runner.assert_true(owed >= 29.0 and owed <= 30.0, "help is asked in person: a favour is owed (%.1f)" % owed)
+		_runner.assert_eq(told.filter(func(t: String) -> bool: return "分了" in t).size(), 0 if refused else 1, "log tells the story: a neighbour helped (refused %s)" % refused)
 		_runner.assert_true(_books_balance(), "help is asked in person: books balance")
 
 
@@ -873,3 +877,41 @@ func _test_night_work() -> void:
 			_runner.assert_true(&"STEAL" in states and not early["theft"], "steals only at night")
 			_runner.assert_true(home_again, "steals only at night: then home again")
 		_runner.assert_true(_books_balance(), "books balance after theft: night %.1f" % conscience)
+
+
+func _test_reasons() -> void:
+	var seen_tasks: Dictionary = {}
+	var house: BuildingZone = _house(1)
+	var near: BuildingZone = _nearest_house(house)
+	var farm: BuildingZone = _building(BuildingZone.BuildingType.FARM)
+	# [home, food, hunger, hp, door, conscience, grievance, hour]
+	for row: Array in [[house, 0.0, 4.0, 100.0, 200.0, 0.3, 0.0, 12.0], [house, 500.0, 6.0, 50.0, 100.0, 0.7, 90.0, 12.0],
+			[farm, 3.0, 0.0, 100.0, 0.0, 0.5, 0.0, 9.0], [null, 0.0, 3.0, 100.0, 200.0, 0.5, 0.0, 12.0], [house, 0.0, 9.0, 100.0, 200.0, 0.2, 0.0, 20.0]]:
+		_new_scene()
+		var home: BuildingZone = row[0]
+		var agent: Agent = _resident(home, 10.0, row[5]) if home != null else _stranger(house.door_world_pos)
+		if home != null:
+			_set_food(home, row[1])
+			home.door_hp = minf(row[4], home.max_door_hp)
+		agent.stats.hunger = row[2]
+		agent.stats.hp = row[3]
+		agent.stats.grievance = row[6]
+		_household(near, 3, 0.7, 100.0)
+		agent.known_places[near.building_id] = false
+		var choice: Dictionary = LifePlanner.choose(agent, _life, _town, 2.0 + row[7] / 24.0, _rng, false)
+		for task: int in choice["scores"]:
+			seen_tasks[task] = true
+			var total := 0.0
+			for part: float in choice["terms"][task].values():
+				total += part
+			_runner.assert_true(absf(total - choice["scores"][task]) < 0.001, "terms add up to the score (task %d, %.2f vs %.2f)" % [task, total, choice["scores"][task]])
+		if home != null:
+			home.door_hp = home.max_door_hp
+	_runner.assert_true(seen_tasks.size() >= 7, "terms add up to the score: most options covered (%d)" % seen_tasks.size())
+
+	var facts := {"days": 1.2, "hunger": 4.0, "conscience": 0.3, "nerve": 0.9, "trust": 0.2, "fitness": 0.5, "skill": 0.5, "enemy": "民宅 12"}
+	var why: PackedStringArray = Reasons.explain({"lack": 20.0, "hunger": 30.0, "nerve": 5.0, "distance": -40.0, "idle": 1.0}, facts)
+	_runner.assert_eq(why[0], "餓了 4 天", "top reasons come first")
+	_runner.assert_true(why == PackedStringArray(["餓了 4 天", "家裡只剩 1 天的糧", "膽子大"]), "top reasons come first: three at most, only what pushes %s" % str(why))
+	facts["conscience"] = 0.5
+	_runner.assert_true(Reasons.explain({"low_conscience": 50.0}, facts).is_empty(), "top reasons come first: an ordinary conscience is no reason")

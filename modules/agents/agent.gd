@@ -35,6 +35,8 @@ var stolen_day: int = -1
 var half_rations_until: float = 0.0
 ## The raid this one is part of, on either side; null otherwise. (RaidBoard.Raid)
 var raid: RefCounted = null
+## Why they are doing what they are doing, strongest first.
+var reasons: PackedStringArray = PackedStringArray()
 ## The errand in hand (LifePlanner.Task, -1 for none) and where it leads.
 var task: int = -1
 var task_target: BuildingZone = null
@@ -84,6 +86,7 @@ func setup(id: int, initial_role: int, rng: RandomNumberGenerator) -> void:
 	stolen_day = -1
 	half_rations_until = 0.0
 	raid = null
+	reasons = PackedStringArray()
 	task = -1
 	task_target = null
 	known_empty = {}
@@ -168,6 +171,7 @@ func tick_conversion(sim_hours_delta: float, spawn_mutation: int, long_term_scal
 		stats.is_converting = false
 		stats.conversion_hours_left = 0.0
 		stats.ammo = 0
+		reasons = PackedStringArray()
 		stats.apply_mutation(spawn_mutation, long_term_scale)
 		target_building = null
 		target_drop = null

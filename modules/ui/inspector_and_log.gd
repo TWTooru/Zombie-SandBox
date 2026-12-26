@@ -55,6 +55,25 @@ const MUTATION_LABELS: Dictionary = {
 	AgentStats.Mutation.BRUTE: "重甲巨屍 (Brute)",
 }
 
+## States in which the errand's reasons are beside the point.
+const UNMOTIVATED_STATES: Array[StringName] = [
+	&"FLEE_TO_SHELTER", &"SHELTERED", &"ENGAGE_COMBAT", &"FETCH_SUPPLY", &"SLEEP", &"CAMP", &"CONVERTING",
+]
+
+const POLICY_LABELS: Dictionary = {
+	Leadership.Policy.SHARE: "平分",
+	Leadership.Policy.WORKERS: "幹活的先吃",
+	Leadership.Policy.CRONIES: "自己人先吃",
+}
+
+const GRIEVANCE_LABELS: Dictionary = {
+	&"hungry": "吃不飽",
+	&"unfair": "分糧不公",
+	&"exile": "朋友被趕走",
+	&"strangers": "收留外人",
+	&"raid": "不願去搶",
+}
+
 var life: TownLife = null
 
 var _inspector_header: Label = null
@@ -197,8 +216,16 @@ func refresh_inspected_agent() -> void:
 
 	var agent := _inspected_agent as Agent
 	var is_human: bool = stats.role != AgentStats.Role.ZOMBIE
+	var household: Household = null
+	if is_human and agent != null and agent.home != null and life != null:
+		household = life.household_of(agent.home)
+	var leads: bool = household != null and household.leader == agent
+
 	var lines := PackedStringArray()
-	lines.append("%s｜%s" % [_format_role(stats), _format_action(agent, stats)])
+	lines.append(_format_role(stats) + ("｜%s的頭目" % Reasons.spaced(agent.home.building_name) if leads else ""))
+	lines.append("正在：" + _format_action(agent, stats))
+	if is_human and agent != null and agent.task >= 0 and not agent.reasons.is_empty() and not stats.state_name in UNMOTIVATED_STATES:
+		lines.append("為什麼：" + "、".join(agent.reasons))
 	var health: String = "生命 %.0f / %.0f" % [stats.hp, stats.max_hp]
 	if is_human:
 		health += "｜" + _format_hunger(stats.hunger)
@@ -206,16 +233,18 @@ func refresh_inspected_agent() -> void:
 	if is_human:
 		var home: String = agent.home.building_name if agent != null and agent.home != null else "無"
 		lines.append("家：%s｜背著 %d 份" % [home, int(stats.carried_food)])
+		if leads:
+			lines.append("住戶不滿 %d / %d 人" % [_unhappy(household), household.residents.size() - 1])
+		elif household != null and household.leader != null and stats.grievance >= 1.0:
+			lines.append("對頭目不滿 %d（%s）" % [int(stats.grievance), GRIEVANCE_LABELS.get(stats.grievance_reason, "其他")])
 	var record: String = "擊殺 %d｜存活 %d 天" % [stats.kills, stats.days_survived]
 	if stats.role == AgentStats.Role.ARMED:
 		record += "｜彈藥 %d / %d" % [stats.ammo, stats.max_ammo]
 	lines.append(record)
-	lines.append("體能:%.2f 膽量:%.2f 技巧:%.2f 信任:%.2f" % [
-		stats.fitness,
-		stats.nerve,
-		stats.skill,
-		stats.trust,
-	])
+	var traits: String = "體能:%.2f 膽量:%.2f 技巧:%.2f 信任:%.2f" % [stats.fitness, stats.nerve, stats.skill, stats.trust]
+	if is_human:
+		traits += " 良心:%.2f" % stats.conscience
+	lines.append(traits)
 	_inspector_details.text = "\n".join(lines)
 
 
@@ -283,14 +312,52 @@ func _show_building() -> void:
 	var pantry: String = "存糧 %d 份" % int(household.food)
 	if residents > 0:
 		pantry += "（約 %.1f 天）" % (household.food / residents)
-	_inspector_details.text = "\n".join(PackedStringArray([
-		"住戶 %d / %d（在家 %d）" % [residents, building.max_occupants, at_home],
-		pantry,
-		"大門 %.0f / %.0f" % [building.door_hp, building.max_door_hp],
-	]))
+	var lines := PackedStringArray()
+	if residents > 0:
+		var leader: Agent = household.leader
+		if leader != null and is_instance_valid(leader):
+			lines.append("頭目 %s｜%s" % [leader.stats.display_name, POLICY_LABELS[Leadership.policy_of(leader)]])
+		else:
+			lines.append("沒有頭目")
+	lines.append("住戶 %d / %d（在家 %d）" % [residents, building.max_occupants, at_home])
+	lines.append(pantry)
+	lines.append("大門 %.0f / %.0f" % [building.door_hp, building.max_door_hp])
+	if household.leader != null:
+		lines.append("對頭目不滿 %d / %d 人" % [_unhappy(household), residents - 1])
+	var feelings := PackedStringArray()
+	for other: String in _names_of(household.grudges, SocialRules.GRUDGE_BITTER):
+		feelings.append("和%s有仇" % Reasons.spaced(other))
+	for other: String in _names_of(household.favours, SocialRules.FAVOUR_OWED):
+		feelings.append("欠%s人情" % Reasons.spaced(other))
+	if not feelings.is_empty():
+		lines.append("｜".join(feelings))
+	_inspector_details.text = "\n".join(lines)
+
+
+## Residents fed up enough to back somebody against the leader.
+func _unhappy(household: Household) -> int:
+	var count: int = 0
+	for resident: Agent in household.residents:
+		if resident != household.leader and is_instance_valid(resident) and resident.stats.grievance >= SocialRules.SUPPORT_GRIEVANCE:
+			count += 1
+	return count
+
+
+## The two strongest feelings at or above `floor_value`, as building names.
+func _names_of(feelings: Dictionary, floor_value: float) -> PackedStringArray:
+	var ids: Array = feelings.keys().filter(func(id: int) -> bool: return feelings[id] >= floor_value)
+	ids.sort_custom(func(a: int, b: int) -> bool: return feelings[a] > feelings[b])
+	var names := PackedStringArray()
+	for id: int in ids.slice(0, 2):
+		for building: BuildingZone in life.town.buildings:
+			if building.building_id == id:
+				names.append(building.building_name)
+	return names
 
 
 func _format_action(agent: Agent, stats: AgentStats) -> String:
+	if agent != null and agent.raid != null and stats.role != AgentStats.Role.ZOMBIE:
+		return _format_raid(agent, agent.raid as RaidBoard.Raid)
 	var state: String = STATE_LABELS.get(stats.state_name, String(stats.state_name))
 	if agent == null or not TASK_LABELS.has(agent.task) or stats.state_name in PRESSING_STATES:
 		return state
@@ -299,6 +366,19 @@ func _format_action(agent: Agent, stats: AgentStats) -> String:
 	if bound_elsewhere:
 		text += " → " + agent.task_target.building_name
 	return text
+
+
+func _format_raid(agent: Agent, raid: RaidBoard.Raid) -> String:
+	if agent in raid.defenders:
+		return "守住家門"
+	var leading: bool = agent == raid.captain
+	if raid.phase == RaidBoard.Phase.FIGHTING:
+		return "和%s打起來" % Reasons.spaced(raid.target.building_name)
+	if raid.phase == RaidBoard.Phase.RETURNING:
+		return "帶 %d 人回家" % (raid.party.size() - 1) if leading else "搶完回家"
+	if leading:
+		return "帶 %d 人去搶 %s" % [raid.party.size() - 1, raid.target.building_name]
+	return "跟著去搶 %s" % raid.target.building_name
 
 
 func _format_hunger(hunger: float) -> String:
