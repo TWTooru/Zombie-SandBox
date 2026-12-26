@@ -45,3 +45,22 @@ static func starting_food(building: BuildingZone, rng: RandomNumberGenerator) ->
 		BuildingZone.BuildingType.FARM:
 			return FARM_FOOD
 	return LANDMARK_FOOD
+
+# Weighing what to do next
+const SCORE_NOISE: float = 10.0
+const WANDER_SCORE: float = 10.0
+const FETCH_LACK: float = 40.0
+const FETCH_HUNGER: float = 30.0
+const FETCH_NERVE: float = 15.0
+const TRIP_DAY_PENALTY: float = 5.0
+const FARM_SCORE: float = 45.0
+const FARM_FITNESS: float = 15.0
+const BREACHED_SCORE: float = 70.0
+const DAMAGED_SCORE: float = 20.0
+const DAMAGED_SKILL: float = 10.0
+const MAX_MENDERS: int = 3
+const REST_WOUNDED_SCORE: float = 60.0
+const REST_WEAK_SCORE: float = 35.0
+const HOMELESS_SCORE: float = 80.0
+const MOVE_HUNGER: float = 50.0
+const MOVE_TRUST: float = 20.0

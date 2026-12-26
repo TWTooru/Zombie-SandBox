@@ -14,6 +14,7 @@ var farmed_food: float = 0.0
 var eaten_food: float = 0.0
 var lost_food: float = 0.0
 var accident_chance: float = LifeRules.ACCIDENT_CHANCE
+var score_noise: float = LifeRules.SCORE_NOISE
 
 var _households: Dictionary = {}
 var _starved_today: Dictionary = {}
@@ -123,6 +124,18 @@ func take_food(household: Household, agent: Agent, amount: float) -> float:
 func store_food(household: Household, agent: Agent) -> void:
 	household.food += agent.stats.carried_food
 	agent.stats.carried_food = 0.0
+
+
+## News goes both ways between a resident and the household; only call this when they are home.
+func share_news(agent: Agent) -> void:
+	var household: Household = household_of(agent.home)
+	if household == null:
+		return
+	for building_id: int in agent.known_empty:
+		household.known_empty[building_id] = maxf(agent.known_empty[building_id], household.known_empty.get(building_id, 0.0))
+	agent.known_empty.merge(household.known_empty, true)
+	household.known_places.merge(agent.known_places, true)
+	agent.known_places.merge(household.known_places)
 
 
 func total_food(agents: Array[Agent]) -> float:

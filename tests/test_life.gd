@@ -21,6 +21,9 @@ func run(runner: Node) -> bool:
 	_test_starving_and_healing()
 	_test_farm_and_doors()
 	_test_books()
+	_test_choosing_food()
+	_test_choosing_other_tasks()
+	_test_choosing_under_pressure()
 
 	_free_agents()
 	_town.free()
@@ -335,3 +338,137 @@ func _test_books() -> void:
 	_runner.assert_true(
 		_close(life.initial_food + life.farmed_food, life.eaten_food + life.lost_food + life.total_food(_agents)),
 		"food books balance")
+
+
+# --- choosing ---
+
+func _planning() -> TownLife:
+	var life := _life()
+	life.score_noise = 0.0
+	return life
+
+
+func _choose(life: TownLife, agent: Agent, day: float = 10.0, danger: bool = false) -> Dictionary:
+	return LifePlanner.choose(agent, life, _town, day, _rng, danger)
+
+
+func _market() -> BuildingZone:
+	return _of_type(BuildingZone.BuildingType.SUPERMARKET)
+
+
+func _farm() -> BuildingZone:
+	return _of_type(BuildingZone.BuildingType.FARM)
+
+
+## Residents of one house with `days` of food each.
+func _family(life: TownLife, house: BuildingZone, count: int, days: float) -> Array[Agent]:
+	var family: Array[Agent] = []
+	for _i in range(count):
+		family.append(_resident(life, house))
+	life.household_of(house).food = days * count
+	return family
+
+
+func _test_choosing_food() -> void:
+	var life := _planning()
+	var house: BuildingZone = _house(0)
+	var family := _family(life, house, 4, 12.0)
+	_runner.assert_eq(_choose(life, family[0])["task"], LifePlanner.Task.WANDER, "full pantry stays home")
+
+	life.household_of(house).food = 8.0
+	var choice: Dictionary = _choose(life, family[0])
+	_runner.assert_eq(choice["task"], LifePlanner.Task.FETCH_FOOD, "short pantry sends someone")
+	_runner.assert_true(choice["target"] == _market() or choice["target"] == _farm(), "short pantry sends someone: to a known store")
+	_runner.assert_true(choice["scores"].has(LifePlanner.Task.WANDER), "the scores are reported")
+
+	life.household_of(house).incoming[family[1].stats.agent_id] = 30.0
+	life.household_of(house).incoming[family[2].stats.agent_id] = 2.0
+	_runner.assert_true(_choose(life, family[0])["task"] != LifePlanner.Task.FETCH_FOOD, "enough people already out")
+	life.household_of(house).incoming.clear()
+
+	family[0].known_empty[_market().building_id] = 10.0
+	family[0].known_empty[_farm().building_id] = 10.0
+	_runner.assert_true(_choose(life, family[0], 19.0)["task"] != LifePlanner.Task.FETCH_FOOD, "known empty place is skipped for 10 days")
+	_runner.assert_eq(_choose(life, family[0], 21.0)["task"], LifePlanner.Task.FETCH_FOOD, "known empty place is tried again after 10 days")
+
+	life = _planning()
+	family = _family(life, house, 4, 2.0)
+	life.household_of(_market()).food = 0.0
+	life.household_of(_farm()).food = 500.0
+	family[0].position = _market().door_world_pos
+	_runner.assert_eq(_choose(life, family[0])["target"], _market(), "does not know a far empty market")
+
+	life = _planning()
+	family = _family(life, house, 4, 0.0)
+	family[0].known_empty[_market().building_id] = 10.0
+	family[0].known_empty[_farm().building_id] = 10.0
+	var vacant: BuildingZone = _house(1)
+	_runner.assert_true(_choose(life, family[0])["task"] != LifePlanner.Task.FETCH_FOOD, "vacant house must be seen first: unseen")
+	family[0].known_places[vacant.building_id] = true
+	choice = _choose(life, family[0])
+	_runner.assert_eq(choice["task"], LifePlanner.Task.FETCH_FOOD, "vacant house must be seen first: seen")
+	_runner.assert_eq(choice["target"], vacant, "vacant house must be seen first: target")
+
+	life = _planning()
+	family = _family(life, house, 4, 2.0)
+	family[0].stats.nerve = 1.0
+	family[1].stats.nerve = 0.2
+	family[1].stats.fitness = family[0].stats.fitness
+	var bold: float = _choose(life, family[0])["scores"][LifePlanner.Task.FETCH_FOOD]
+	var meek: float = _choose(life, family[1])["scores"][LifePlanner.Task.FETCH_FOOD]
+	_runner.assert_true(bold > meek, "brave go further")
+
+
+func _test_choosing_other_tasks() -> void:
+	var life := _planning()
+	var farmer: Agent = _family(life, _farm(), 1, 100.0)[0]
+	_runner.assert_eq(_choose(life, farmer)["task"], LifePlanner.Task.FARM, "farm resident farms")
+	var townsman: Agent = _family(life, _house(0), 1, 100.0)[0]
+	_runner.assert_true(not _choose(life, townsman)["scores"].has(LifePlanner.Task.FARM), "farm resident farms: others never")
+
+	var house: BuildingZone = _house(1)
+	var family := _family(life, house, 5, 12.0)
+	_town.damage_building_door(house, house.door_hp)
+	_runner.assert_eq(_choose(life, family[0])["task"], LifePlanner.Task.REPAIR, "broken door comes first")
+	for i in range(1, 4):
+		family[i].task = LifePlanner.Task.REPAIR
+	_runner.assert_true(_choose(life, family[0])["task"] != LifePlanner.Task.REPAIR, "broken door comes first: 3 menders are enough")
+	_town.repair_building_door(house)
+
+	life = _planning()
+	var hospital: BuildingZone = _of_type(BuildingZone.BuildingType.HOSPITAL)
+	var hurt: Agent = _family(life, _house(0), 1, 12.0)[0]
+	hurt.stats.hp = 40.0
+	hurt.position = hospital.door_world_pos + Vector2(100.0, 0.0)
+	var choice: Dictionary = _choose(life, hurt)
+	_runner.assert_eq(choice["task"], LifePlanner.Task.REST, "wounded rest")
+	_runner.assert_eq(choice["target"], hospital, "wounded rest: in a nearby hospital")
+	hurt.position = hospital.door_world_pos + Vector2(2000.0, 0.0)
+	_runner.assert_eq(_choose(life, hurt)["target"], _house(0), "wounded rest: at home when the hospital is far")
+
+
+func _test_choosing_under_pressure() -> void:
+	var life := _planning()
+	var house: BuildingZone = _house(0)
+	var family := _family(life, house, 2, 0.0)
+	family[0].known_empty[_market().building_id] = 10.0
+	family[0].known_empty[_farm().building_id] = 10.0
+	family[0].stats.hunger = 3.0
+	var choice: Dictionary = _choose(life, family[0])
+	_runner.assert_eq(choice["task"], LifePlanner.Task.MOVE, "nowhere to get food means moving")
+	_runner.assert_eq(choice["target"], _farm(), "nowhere to get food means moving: to the farm")
+	family[0].refused[_farm().building_id] = 10.0
+	_runner.assert_true(_choose(life, family[0])["target"] != _farm(), "a refusal is not retried")
+
+	var drifter := _agent(house.door_world_pos)
+	_runner.assert_eq(_choose(life, drifter)["task"], LifePlanner.Task.MOVE, "homeless look for a home")
+
+	life = _planning()
+	family = _family(life, house, 2, 2.0)
+	drifter = _agent(house.door_world_pos)
+	var allowed: Array = [LifePlanner.Task.REST, LifePlanner.Task.WANDER]
+	_runner.assert_true(_choose(life, family[0], 10.0, true)["task"] in allowed, "danger keeps the fed indoors")
+	_runner.assert_true(_choose(life, drifter, 10.0, true)["task"] in allowed, "danger keeps the fed drifter put")
+	life.household_of(house).food = 0.0
+	family[0].stats.hunger = 3.0
+	_runner.assert_eq(_choose(life, family[0], 10.0, true)["task"], LifePlanner.Task.FETCH_FOOD, "danger does not stop the starving")

@@ -17,6 +17,13 @@ var home: BuildingZone = null
 var next_wake: float = 0.0
 var ate_day: int = -1
 var worked_today: bool = false
+## The errand in hand (LifePlanner.Task, -1 for none) and where it leads.
+var task: int = -1
+var task_target: BuildingZone = null
+## What this survivor knows: building_id -> day found empty, day turned away, and whether it looked vacant.
+var known_empty: Dictionary = {}
+var refused: Dictionary = {}
+var known_places: Dictionary = {}
 var attack_cooldown: float = 0.0
 var reload_accum: float = 0.0
 var cached_goal_tile: Vector2i = Vector2i(-1, -1)
@@ -42,6 +49,11 @@ func setup(id: int, initial_role: int, rng: RandomNumberGenerator) -> void:
 	next_wake = 0.0
 	ate_day = -1
 	worked_today = false
+	task = -1
+	task_target = null
+	known_empty = {}
+	refused = {}
+	known_places = {}
 	attack_cooldown = 0.0
 	reload_accum = 0.0
 	cached_goal_tile = Vector2i(-1, -1)

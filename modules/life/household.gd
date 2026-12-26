@@ -9,6 +9,9 @@ var residents: Array[Agent] = []
 ## agent_id -> rations that resident has set out to bring home.
 var incoming: Dictionary = {}
 var repair_progress: float = 0.0
+## What has been brought back to this home, in the same form as each resident's knowledge.
+var known_empty: Dictionary = {}
+var known_places: Dictionary = {}
 
 
 func _init(zone: BuildingZone = null) -> void:
