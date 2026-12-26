@@ -62,7 +62,7 @@ const AID_KEEP_DAYS: float = 5.0
 const FAVOUR_OWED: float = 20.0
 
 # Leaving a leader one cannot stand
-const LEAVE_GRIEVANCE: float = 60.0
+const LEAVE_GRIEVANCE: float = 50.0
 const MOVE_GRIEVANCE_WEIGHT: float = 0.3
 
 ## How long after a delivery a passer-by still catches sight of it.
