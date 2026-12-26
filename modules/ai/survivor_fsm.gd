@@ -266,16 +266,16 @@ static func _find_safe_shelter_from_zombies(
 	for b: BuildingZone in town.buildings:
 		if b == null or b == excluded_building:
 			continue
-		if not b.can_enter():
+		# Distance first: the safety checks below cost far more than this.
+		var d_sq: float = b.door_world_pos.distance_squared_to(world_pos)
+		if d_sq >= best_dist_sq or not b.can_enter():
 			continue
 		if _building_contains_zombie(b, visible_zombies):
 			continue
 		if door_filter.is_valid() and not door_filter.call(b):
 			continue
-		var d_sq: float = b.door_world_pos.distance_squared_to(world_pos)
-		if d_sq < best_dist_sq:
-			best_dist_sq = d_sq
-			best_enterable = b
+		best_dist_sq = d_sq
+		best_enterable = b
 	return best_enterable
 
 
@@ -442,19 +442,29 @@ static func is_route_safe(
 ) -> bool:
 	if threats.is_empty():
 		return true
+	# Read each zombie once; the walk below visits them at every step.
+	var spots := PackedVector2Array()
+	var speeds := PackedFloat32Array()
+	var own_gaps := PackedFloat32Array()
+	for z: Agent in threats:
+		if not _is_living_zombie(z):
+			continue
+		spots.append(z.position)
+		speeds.append(maxf(z.stats.get_move_speed(is_night, zombie_speed_mult), 0.001))
+		own_gaps.append(z.position.distance_to(agent.position))
 	var own_speed: float = maxf(agent.stats.get_move_speed(is_night, 1.0), 0.001)
 	var walked: float = 0.0
 	var previous: Vector2 = agent.position
 	for i: int in range(from_index, path.size()):
-		walked += previous.distance_to(path[i])
-		previous = path[i]
-		for z: Agent in threats:
-			if not _is_living_zombie(z):
-				continue
-			var gap: float = z.position.distance_to(path[i])
-			if gap < ROUTE_BERTH_PX and gap < z.position.distance_to(agent.position):
+		var point: Vector2 = path[i]
+		walked += previous.distance_to(point)
+		previous = point
+		var own_time: float = walked / own_speed
+		for j: int in range(spots.size()):
+			var gap: float = spots[j].distance_to(point)
+			if gap < ROUTE_BERTH_PX and gap < own_gaps[j]:
 				return false
-			if gap / maxf(z.stats.get_move_speed(is_night, zombie_speed_mult), 0.001) <= walked / own_speed:
+			if gap / speeds[j] <= own_time:
 				return false
 	return true
 
