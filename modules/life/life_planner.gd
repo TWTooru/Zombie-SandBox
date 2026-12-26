@@ -4,7 +4,7 @@ extends RefCounted
 ## Scores the things a survivor could do next, from their own needs, character, and knowledge.
 ## It only chooses; LifeFSM carries the choice out.
 
-enum Task { WANDER, FETCH_FOOD, FARM, REPAIR, REST, MOVE }
+enum Task { WANDER, FETCH_FOOD, FARM, REPAIR, REST, MOVE, ASK_HELP }
 
 const DETOUR: float = 1.25
 const WALKING_HOURS_PER_DAY: float = 16.0
@@ -59,12 +59,25 @@ static func choose(
 			scores[Task.REST] = LifeRules.REST_WOUNDED_SCORE if wounded else LifeRules.REST_WEAK_SCORE
 			targets[Task.REST] = _resting_place(agent, town, house)
 
-	var can_move: bool = home == null or (pantry_empty and not scores.has(Task.FETCH_FOOD))
+	# Nothing left and nowhere to get more: a neighbour might spare some.
+	if home != null and not scores.has(Task.FETCH_FOOD) and (not danger_outside or starving):
+		var heads: int = maxi(home.residents.size(), 1)
+		var days: float = (home.food + home.incoming_total()) / heads
+		if days < SocialRules.ASK_BELOW_DAYS:
+			var neighbour: BuildingZone = best_neighbour(agent, town, day_float)
+			if neighbour != null:
+				scores[Task.ASK_HELP] = SocialRules.ASK_LACK * clampf(1.0 - days / LifeRules.TARGET_DAYS, 0.0, 1.0) \
+					+ SocialRules.ASK_HUNGER * hungry + SocialRules.ASK_TRUST * agent.stats.trust - _penalty(agent, neighbour)
+				targets[Task.ASK_HELP] = neighbour
+
+	var fed_up: bool = home != null and agent.stats.grievance >= SocialRules.LEAVE_GRIEVANCE
+	var can_move: bool = home == null or fed_up or (pantry_empty and not scores.has(Task.FETCH_FOOD))
 	if can_move and (not danger_outside or starving):
 		var new_home: BuildingZone = best_new_home(agent, life, town, day_float)
 		if new_home != null:
 			scores[Task.MOVE] = LifeRules.HOMELESS_SCORE if home == null else \
-				LifeRules.MOVE_HUNGER * hungry + LifeRules.MOVE_TRUST * agent.stats.trust - _penalty(agent, new_home)
+				LifeRules.MOVE_HUNGER * hungry + LifeRules.MOVE_TRUST * agent.stats.trust \
+				+ SocialRules.MOVE_GRIEVANCE_WEIGHT * agent.stats.grievance - _penalty(agent, new_home)
 			targets[Task.MOVE] = new_home
 
 	var best: int = Task.WANDER
@@ -101,6 +114,22 @@ static func best_supply(agent: Agent, life: TownLife, town: TownMap, day_float: 
 		var value: float = minf(LifeRules.CARRY_MAX, believed) - _penalty(agent, building)
 		if value > best_value:
 			best_value = value
+			best = building
+	return best
+
+
+## The nearest home seen lived in, within a day's walk, that has not just turned them away.
+static func best_neighbour(agent: Agent, town: TownMap, day_float: float) -> BuildingZone:
+	var best: BuildingZone = null
+	var best_dist: float = INF
+	for building: BuildingZone in town.buildings:
+		if building == agent.home or not agent.known_places.has(building.building_id) or bool(agent.known_places[building.building_id]) \
+				or _recent(agent.known_empty, building.building_id, day_float) \
+				or trip_days(agent.position, building.door_world_pos, agent.stats) > SocialRules.ASK_TRIP_DAYS:
+			continue
+		var dist: float = agent.position.distance_squared_to(building.door_world_pos)
+		if dist < best_dist:
+			best_dist = dist
 			best = building
 	return best
 

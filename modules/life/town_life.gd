@@ -116,6 +116,24 @@ func agent_by_id(id: int) -> Agent:
 	return null
 
 
+## A newcomer at the door: lets them in if the household's rules allow.
+func admit(agent: Agent, building: BuildingZone) -> bool:
+	var household: Household = household_of(building)
+	if household == null or not TownCustoms.accepts_newcomer(household, agent):
+		return false
+	var fed_up: bool = agent.home != null and agent.stats.grievance >= SocialRules.LEAVE_GRIEVANCE
+	var old_hands: Array[Agent] = household.residents.duplicate()
+	var strained: bool = household.food / float(old_hands.size() + 1) < SocialRules.STRANGER_DAYS
+	if not settle(agent, building):
+		return false
+	agent.left_because = &"grievance" if fed_up else &""
+	if strained and household.leader != null:
+		for resident: Agent in old_hands:
+			if resident != household.leader:
+				Leadership.add_grievance(resident, SocialRules.GRIEVANCE_STRANGERS, &"strangers")
+	return true
+
+
 func nearest_with_space(pos: Vector2) -> BuildingZone:
 	var best: BuildingZone = null
 	var best_dist: float = INF
@@ -156,6 +174,14 @@ func share_news(agent: Agent) -> void:
 	agent.known_empty.merge(household.known_empty, true)
 	household.known_places.merge(agent.known_places, true)
 	agent.known_places.merge(household.known_places)
+	_merge_sightings(household.seen, agent.seen)
+	_merge_sightings(agent.seen, household.seen)
+
+
+func _merge_sightings(into: Dictionary, from: Dictionary) -> void:
+	for building_id: int in from:
+		if not into.has(building_id) or float(into[building_id]["day"]) < float(from[building_id]["day"]):
+			into[building_id] = from[building_id]
 
 
 func total_food(agents: Array[Agent]) -> float:
@@ -231,9 +257,11 @@ func _open_morning(day: int, rng: RandomNumberGenerator) -> void:
 			logged.emit("leader|%d" % household.building.building_id, "%s當上了%s的頭目" % [chosen.stats.display_name, household.building.building_name])
 
 
-## Once everyone has woken: who was given less than their housemates.
+## Once everyone has woken: old feelings fade, and who was given less than their housemates is noted.
 func _council(_day: int, _rng: RandomNumberGenerator) -> void:
 	for household: Household in _households.values():
+		_fade(household.grudges, SocialRules.GRUDGE_DECAY)
+		_fade(household.favours, SocialRules.FAVOUR_DECAY)
 		if household.leader == null:
 			continue
 		var most: float = 0.0
@@ -243,6 +271,13 @@ func _council(_day: int, _rng: RandomNumberGenerator) -> void:
 			if resident != household.leader and _is_living(resident) and household.served.has(resident.stats.agent_id) \
 					and household.served[resident.stats.agent_id] < most - EPSILON:
 				Leadership.add_grievance(resident, SocialRules.GRIEVANCE_UNFAIR, &"unfair")
+
+
+func _fade(feelings: Dictionary, amount: float) -> void:
+	for key: int in feelings.keys():
+		feelings[key] -= amount
+		if feelings[key] <= 0.0:
+			feelings.erase(key)
 
 
 ## Each resident picks up to three of the people they live with.
@@ -400,6 +435,9 @@ func _remove_resident(household: Household, agent: Agent) -> void:
 	household.served.erase(agent.stats.agent_id)
 	if household.leader == agent:
 		household.leader = null
+	if household.residents.is_empty():
+		household.grudges.clear()
+		household.favours.clear()
 
 
 func _note_if_emptied(household: Household, food_before: float) -> void:

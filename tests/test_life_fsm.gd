@@ -77,6 +77,7 @@ func _agent(pos: Vector2, role: int = AgentStats.Role.CIVILIAN) -> Agent:
 
 func _resident(house: BuildingZone, pos: Vector2 = Vector2.INF) -> Agent:
 	var agent := _agent(house.get_outside_door_world_pos() if pos == Vector2.INF else pos)
+	agent.stats.conscience = 0.5
 	_life.settle(agent, house)
 	return agent
 

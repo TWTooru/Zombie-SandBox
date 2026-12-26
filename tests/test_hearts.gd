@@ -10,6 +10,9 @@ var _next_id: int = 0
 var _life: TownLife = null
 var _agents: Array[Agent] = []
 var _day: float = 2.0
+var _grid: SpatialGrid = null
+var _sched: AIScheduler = null
+var _supplies: SupplyManager = null
 
 
 func run(runner: Node) -> bool:
@@ -25,6 +28,11 @@ func run(runner: Node) -> bool:
 	_test_rationing()
 	_test_grievance()
 	_test_standing()
+	_test_admission()
+	_test_outsiders_food()
+	_test_help()
+	_test_hard_feelings()
+	_test_sightings()
 
 	_end_scene()
 	_town.free()
@@ -40,13 +48,22 @@ func _new_scene() -> void:
 	_life.accident_chance = 0.0
 	_life.score_noise = 0.0
 	_day = 2.0 + 4.0 / 24.0
+	_grid = SpatialGrid.new(64.0)
+	_sched = AIScheduler.new()
+	_supplies = SupplyManager.new()
+	_runner.add_child(_supplies)
 
 
 func _end_scene() -> void:
 	for agent: Agent in _agents:
 		if is_instance_valid(agent):
+			if agent.current_building != null:
+				(agent.current_building as BuildingZone).leave(agent)
 			agent.free()
 	_agents.clear()
+	if _supplies != null:
+		_supplies.free()
+		_supplies = null
 
 
 func _house(index: int = 0) -> BuildingZone:
@@ -65,6 +82,8 @@ func _resident(house: BuildingZone, standing: float = 10.0, conscience: float = 
 	agent.position = house.get_outside_door_world_pos()
 	_life.settle(agent, house)
 	_agents.append(agent)
+	_grid.insert(agent, agent.position)
+	_sched.register_agent(agent)
 	return agent
 
 
@@ -79,6 +98,44 @@ func _pass_days(days: int) -> void:
 	for _i in range(days * 24):
 		_day += 1.0 / 24.0
 		_life.tick(_agents, _day, 1.0, _rng)
+
+
+## Runs the town the way the main scene does, in 0.2 hour steps, until `until` holds.
+func _run_hours(hours: float, until: Callable) -> bool:
+	for _i in range(int(round(hours * 5.0))):
+		_day += 0.2 / 24.0
+		_life.tick(_agents, _day, 0.2, _rng)
+		var hour: int = int(fmod(_day, 1.0) * 24.0 + 0.001) % 24
+		var ctx := {
+			"town": _town, "grid": _grid, "sound": null, "config": null,
+			"is_night": DayNightCycle.is_night_hour(hour), "rng": _rng,
+			"supplies": _supplies, "life": _life, "day_float": _day, "hour": hour,
+		}
+		for dead: Agent in _sched.step_simulation(0.2, 0.2, ctx):
+			_life.forget(dead)
+			_agents.erase(dead)
+			dead.free()
+		if until.call():
+			return true
+	return false
+
+
+func _building(type: int) -> BuildingZone:
+	return _town.get_buildings_by_type(type)[0]
+
+
+## A newcomer with nowhere to live, standing where they are told.
+func _stranger(pos: Vector2) -> Agent:
+	_next_id += 1
+	var agent := Agent.new()
+	agent.setup(_next_id, AgentStats.Role.CIVILIAN, _rng)
+	agent.stats.trust = 0.5
+	agent.stats.fitness = 0.5
+	agent.position = pos
+	_agents.append(agent)
+	_grid.insert(agent, pos)
+	_sched.register_agent(agent)
+	return agent
 
 
 func _books_balance() -> bool:
@@ -309,3 +366,172 @@ func _test_standing() -> void:
 	_life.settle(mender, _house(1))
 	_runner.assert_true(absf(mender.stats.standing - 6.0) < 0.01, "respect for work: a newcomer starts lower (%.2f)" % mender.stats.standing)
 	house.door_hp = house.max_door_hp
+
+
+## A house of `count` whose leader has this conscience, everyone at home, with `food` in the pantry.
+func _household(house: BuildingZone, count: int, conscience: float, food: float) -> Household:
+	var household: Household = _life.household_of(house)
+	for i in range(count):
+		_resident(house, 20.0 - i, conscience)
+	household.leader = household.residents[0]
+	_set_food(house, food)
+	return household
+
+
+func _test_admission() -> void:
+	var house: BuildingZone = _house(0)
+	# [food per head once the newcomer is in, leader's conscience, welcome]
+	for row: Array in [[3.0, 0.7, true], [3.0, 0.5, false], [7.0, 0.5, true], [7.0, 0.3, false], [9.0, 0.3, true]]:
+		_new_scene()
+		var household: Household = _household(house, 4, row[1], row[0] * 5.0)
+		var guest := _stranger(house.door_world_pos)
+		_runner.assert_eq(TownCustoms.accepts_newcomer(household, guest), row[2], "leader sets the admission bar (%.0f days, %.1f)" % [row[0], row[1]])
+
+	_new_scene()
+	var household: Household = _household(house, 4, 0.6, 500.0)
+	var guest := _stranger(house.door_world_pos)
+	guest.last_home_id = _house(1).building_id
+	household.add_grudge(_house(1).building_id, 30.0)
+	_runner.assert_true(not TownCustoms.accepts_newcomer(household, guest), "old scores close the door: grudge")
+	household.grudges.clear()
+	household.banned[guest.stats.agent_id] = true
+	_runner.assert_true(not TownCustoms.accepts_newcomer(household, guest), "old scores close the door: thrown out before")
+	household.banned.clear()
+	household.known_thieves[guest.stats.agent_id] = 1
+	_runner.assert_true(not TownCustoms.accepts_newcomer(household, guest), "old scores close the door: a known thief")
+	household.leader.stats.conscience = 0.7
+	_runner.assert_true(TownCustoms.accepts_newcomer(household, guest), "old scores close the door: the kindest forgive")
+	for resident: Agent in household.residents:
+		resident.position += Vector2(1000.0, 0.0)
+	_runner.assert_true(not TownCustoms.accepts_newcomer(household, guest), "nobody home to let them in")
+
+	var farm: BuildingZone = _building(BuildingZone.BuildingType.FARM)
+	_new_scene()
+	household = _household(farm, 3, 0.5, 0.0)
+	guest = _stranger(farm.door_world_pos)
+	guest.stats.fitness = 0.4
+	_runner.assert_true(TownCustoms.accepts_newcomer(household, guest), "farm wants hands")
+	household.leader.stats.conscience = 0.3
+	_runner.assert_true(not TownCustoms.accepts_newcomer(household, guest), "farm wants hands: a hard leader wants strong ones")
+	guest.stats.fitness = 0.5
+	_runner.assert_true(TownCustoms.accepts_newcomer(household, guest), "farm wants hands: strong enough")
+
+	_new_scene()
+	household = _household(house, 4, 0.7, 20.0)
+	var old_hand: Agent = household.residents[1]
+	guest = _stranger(house.door_world_pos)
+	_runner.assert_true(_life.admit(guest, house), "strangers cost goodwill: admitted")
+	_runner.assert_true(absf(old_hand.stats.grievance - 5.0) < 0.01, "strangers cost goodwill (%.1f)" % old_hand.stats.grievance)
+	_runner.assert_eq(old_hand.stats.grievance_reason, &"strangers", "strangers cost goodwill: reason")
+	_runner.assert_true(guest.stats.grievance == 0.0 and household.leader.stats.grievance == 0.0, "strangers cost goodwill: not to the newcomer or the leader")
+
+
+func _test_outsiders_food() -> void:
+	var market: BuildingZone = _building(BuildingZone.BuildingType.SUPERMARKET)
+	_new_scene()
+	var outsider := _stranger(market.door_world_pos)
+	outsider.last_home_id = _house(1).building_id
+	_set_food(market, 3000.0)
+	var household: Household = _life.household_of(market)
+	_runner.assert_eq(TownCustoms.takeable(household, outsider), 3000.0, "market owner may hoard: nobody owns it")
+	household = _household(market, 10, 0.5, 3000.0)
+	_runner.assert_eq(TownCustoms.takeable(household, outsider), 2950.0, "market owner may hoard: a fair one keeps five each")
+	household.leader.stats.conscience = 0.4
+	_runner.assert_eq(TownCustoms.takeable(household, outsider), 2850.0, "market owner may hoard: a hard one keeps fifteen")
+	household.leader.position += Vector2(1000.0, 0.0)
+	_runner.assert_eq(TownCustoms.takeable(household, outsider), 2850.0, "market owner may hoard: the rule holds while away")
+	household.add_grudge(_house(1).building_id, 30.0)
+	_runner.assert_eq(TownCustoms.takeable(household, outsider), 0.0, "market owner may hoard: nothing for enemies")
+
+
+func _test_help() -> void:
+	var giver_house: BuildingZone = _house(0)
+	var poor_house: BuildingZone = _house(1)
+	# [food per head, conscience, owes the asker, rations given]
+	for row: Array in [[8.0, 0.6, 0.0, 20.0], [6.0, 0.6, 0.0, 10.0], [8.0, 0.4, 0.0, 0.0], [8.0, 0.4, 20.0, 20.0], [4.0, 0.9, 0.0, 0.0]]:
+		_new_scene()
+		var giver: Household = _household(giver_house, 10, row[1], row[0] * 10.0)
+		var asker := _resident(poor_house)
+		giver.add_favour(poor_house.building_id, row[2])
+		_runner.assert_eq(Leadership.aid_for(giver, asker), row[3], "kind neighbour gives (%.0f days, %.1f, owes %.0f)" % [row[0], row[1], row[2]])
+		giver.add_grudge(poor_house.building_id, 30.0)
+		_runner.assert_eq(Leadership.aid_for(giver, asker), 0.0, "kind neighbour gives nothing to enemies")
+
+	for refused: bool in [false, true]:
+		_new_scene()
+		var near: BuildingZone = _nearest_house(poor_house)
+		var giver: Household = _household(near, 4, 0.3 if refused else 0.9, 80.0)
+		var asker := _resident(poor_house)
+		asker.stats.nerve = 0.9
+		_set_food(poor_house, 0.0)
+		asker.known_places[near.building_id] = false
+		for empty: int in [BuildingZone.BuildingType.SUPERMARKET, BuildingZone.BuildingType.FARM]:
+			for place: BuildingZone in _town.get_buildings_by_type(empty):
+				asker.known_empty[place.building_id] = _day
+		_day = 2.0 + 8.0 / 24.0
+		var choice: Dictionary = LifePlanner.choose(asker, _life, _town, _day, _rng, false)
+		_runner.assert_true(choice["task"] == LifePlanner.Task.ASK_HELP and choice["target"] == near, "help is asked in person: chosen")
+		var asked := _run_hours(30.0, func() -> bool: return asker.known_empty.has(near.building_id) if refused \
+			else _life.household_of(poor_house).food > 0.0)
+		_runner.assert_true(asked, "help is asked in person: they went and came back (refused %s)" % refused)
+		if refused:
+			_runner.assert_eq(giver.food, 80.0 - giver.served.size(), "refusal is remembered: nothing given")
+			var again: Dictionary = LifePlanner.choose(asker, _life, _town, _day + 5.0, _rng, false)
+			_runner.assert_true(not again["scores"].has(LifePlanner.Task.ASK_HELP), "refusal is remembered: not asked again soon")
+		else:
+			# Allow for a morning or two of fading on the way home.
+			var owed: float = _life.household_of(poor_house).favours.get(near.building_id, 0.0)
+			_runner.assert_true(owed >= 29.0 and owed <= 30.0, "help is asked in person: a favour is owed (%.1f)" % owed)
+		_runner.assert_true(_books_balance(), "help is asked in person: books balance")
+
+
+func _nearest_house(from: BuildingZone) -> BuildingZone:
+	var best: BuildingZone = null
+	for house: BuildingZone in _town.get_buildings_by_type(BuildingZone.BuildingType.HOUSE):
+		if house != from and (best == null or house.door_world_pos.distance_squared_to(from.door_world_pos) < best.door_world_pos.distance_squared_to(from.door_world_pos)):
+			best = house
+	return best
+
+
+func _test_hard_feelings() -> void:
+	_new_scene()
+	var house: BuildingZone = _house(0)
+	var household: Household = _household(house, 3, 0.7, 500.0)
+	_pass_days(1)
+	household.grudges.clear()
+	household.favours.clear()
+	household.add_grudge(_house(1).building_id, 60.0)
+	household.add_favour(_house(2).building_id, 30.0)
+	_pass_days(10)
+	_runner.assert_true(absf(household.grudges[_house(1).building_id] - 50.0) < 0.01, "hard feelings fade: grudge")
+	_runner.assert_true(absf(household.favours[_house(2).building_id] - 25.0) < 0.01, "hard feelings fade: favour")
+	household.add_grudge(_house(1).building_id, 500.0)
+	_runner.assert_eq(household.grudges[_house(1).building_id], 100.0, "hard feelings fade: capped")
+	for resident: Agent in household.residents.duplicate():
+		_life.leave_home(resident)
+	_runner.assert_true(household.grudges.is_empty() and household.favours.is_empty(), "hard feelings fade: an empty house forgets")
+
+
+func _test_sightings() -> void:
+	_new_scene()
+	var house: BuildingZone = _house(0)
+	var other: BuildingZone = _nearest_house(house)
+	var porter := _resident(house)
+	var mate := _resident(house)
+	var watcher := _resident(other)
+	_runner.assert_eq(_life.household_of(other).believed_food(house.building_id, _day), 0.0, "sightings come from people: never seen")
+	_day = 2.0 + 9.0 / 24.0
+	porter.stats.carried_food = 12.0
+	_life.initial_food += 12.0
+	porter.task = LifePlanner.Task.FETCH_FOOD
+	porter.task_target = _building(BuildingZone.BuildingType.SUPERMARKET)
+	porter.hauling = true
+	porter.decided_day = 2
+	watcher.position = house.door_world_pos
+	_run_hours(2.0, func() -> bool: return watcher.seen.has(house.building_id))
+	_runner.assert_true(watcher.seen.has(house.building_id), "sightings come from people: a passer-by saw food carried in")
+	watcher.position = other.door_world_pos
+	_life.share_news(watcher)
+	_runner.assert_eq(_life.household_of(other).believed_food(house.building_id, _day), 30.0, "sightings come from people: and told the household")
+	_runner.assert_eq(_life.household_of(other).believed_food(house.building_id, _day + 11.0), 0.0, "sightings come from people: old news lapses")
+	_runner.assert_true(not mate.seen.has(house.building_id), "sightings come from people: nobody spies on their own home")

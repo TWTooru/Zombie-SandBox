@@ -42,6 +42,18 @@ static func ration_for(household: Household, agent: Agent, uneaten: Array[Agent]
 	return minf(1.0, maxf(0.0, household.food - first) / float(others))
 
 
+## Rations a household hands somebody who comes asking; 0 is a refusal.
+static func aid_for(giver: Household, asker: Agent) -> float:
+	var host: Agent = giver.host()
+	if host == null or giver.grudge_against(asker) >= SocialRules.GRUDGE_BITTER:
+		return 0.0
+	var spare: float = giver.food - SocialRules.AID_KEEP_DAYS * giver.residents.size()
+	var owes: bool = asker.home != null and float(giver.favours.get(asker.home.building_id, 0.0)) >= SocialRules.FAVOUR_OWED
+	if host.stats.conscience < SocialRules.GIVE_CONSCIENCE and not owes:
+		return 0.0
+	return clampf(spare, 0.0, SocialRules.AID_MAX)
+
+
 static func add_grievance(agent: Agent, amount: float, reason: StringName) -> void:
 	var stats: AgentStats = agent.stats
 	if amount > 0.0:

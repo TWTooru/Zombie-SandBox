@@ -27,3 +27,43 @@ const GRIEVANCE_TRUST_BASE: float = 1.5
 
 # Friends
 const CLOSE_MAX: int = 3
+
+# Grudges and favours between households
+const GRUDGE_MAX: float = 100.0
+## At or above this, nothing is given and nobody is let in.
+const GRUDGE_BITTER: float = 30.0
+const GRUDGE_DECAY: float = 1.0
+const FAVOUR_DECAY: float = 0.5
+const FAVOUR_HELPED: float = 30.0
+
+# Letting newcomers in: days of food per head once they are in
+const ADMIT_DAYS_KIND: float = 2.0
+const ADMIT_DAYS_FAIR: float = 5.0
+const ADMIT_DAYS_HARD: float = 8.0
+const THIEF_FORGIVING_CONSCIENCE: float = 0.7
+const FARM_PICKY_CONSCIENCE: float = 0.4
+const FARM_PICKY_FITNESS: float = 0.5
+const STRANGER_DAYS: float = 5.0
+const GRIEVANCE_STRANGERS: float = 5.0
+
+# Letting outsiders draw from a market or farm: rations kept back per resident
+const GIVE_CONSCIENCE: float = 0.5
+const KEEP_GENEROUS: float = 5.0
+const KEEP_STINGY: float = 15.0
+
+# Asking a neighbour for help
+const ASK_BELOW_DAYS: float = 1.0
+const ASK_TRIP_DAYS: float = 1.0
+const ASK_LACK: float = 45.0
+const ASK_HUNGER: float = 30.0
+const ASK_TRUST: float = 10.0
+const AID_MAX: float = 20.0
+const AID_KEEP_DAYS: float = 5.0
+const FAVOUR_OWED: float = 20.0
+
+# Leaving a leader one cannot stand
+const LEAVE_GRIEVANCE: float = 80.0
+const MOVE_GRIEVANCE_WEIGHT: float = 0.3
+
+## How long after a delivery a passer-by still catches sight of it.
+const DELIVERY_SEEN_HOURS: float = 2.0

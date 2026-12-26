@@ -59,6 +59,8 @@ func _agent(pos: Vector2 = Vector2.ZERO) -> Agent:
 ## A new resident standing inside their home.
 func _resident(life: TownLife, building: BuildingZone) -> Agent:
 	var agent := _agent(building.world_rect.get_center())
+	# Fair-minded, so the household's rules are the middle ones.
+	agent.stats.conscience = 0.5
 	life.settle(agent, building)
 	return agent
 

@@ -25,6 +25,10 @@ var last_home_id: int = -1
 var home_since_day: float = 0.0
 ## Grievance reason -> how much of it that reason has caused.
 var grievances: Dictionary = {}
+## building_id -> {food, people, day}: what they have seen with their own eyes or been told at home.
+var seen: Dictionary = {}
+## Why they no longer live where they did: &"grievance", &"exiled", &"killed_by_people" or &"".
+var left_because: StringName = &""
 ## The errand in hand (LifePlanner.Task, -1 for none) and where it leads.
 var task: int = -1
 var task_target: BuildingZone = null
@@ -68,6 +72,8 @@ func setup(id: int, initial_role: int, rng: RandomNumberGenerator) -> void:
 	last_home_id = -1
 	home_since_day = 0.0
 	grievances = {}
+	seen = {}
+	left_because = &""
 	task = -1
 	task_target = null
 	known_empty = {}

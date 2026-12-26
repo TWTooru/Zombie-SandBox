@@ -21,7 +21,7 @@ static func act(agent: Agent, ctx: Dictionary) -> void:
 		life.share_news(agent)
 	var house := agent.current_building as BuildingZone
 	if house == null:
-		_notice_places(agent, town, life)
+		_notice_places(agent, town, life, day_float)
 
 	var danger: bool = house != null and _zombie_at_door(house, ctx.get("grid", null))
 	if danger and not _is_desperate(agent, life):
@@ -29,7 +29,7 @@ static func act(agent: Agent, ctx: Dictionary) -> void:
 		return
 
 	if is_bedtime(agent, life, hour):
-		_bed_down(agent, life, town, rng)
+		_bed_down(agent, life, town, day_float)
 		return
 	agent.lodging = null
 
@@ -42,10 +42,10 @@ static func act(agent: Agent, ctx: Dictionary) -> void:
 		_decide(agent, life, town, day_float, rng, danger)
 
 	if evening and not _is_travelling(agent):
-		_go_home(agent, life, town, rng)
+		_go_home(agent, life, town, day_float)
 		return
 	match agent.task:
-		LifePlanner.Task.FETCH_FOOD:
+		LifePlanner.Task.FETCH_FOOD, LifePlanner.Task.ASK_HELP:
 			_fetch(agent, life, town, day_float)
 		LifePlanner.Task.FARM:
 			_farm(agent, town, rng)
@@ -66,7 +66,7 @@ static func is_bedtime(agent: Agent, life: TownLife, hour: int) -> bool:
 
 ## Errands that are finished on the road, however late it gets.
 static func _is_travelling(agent: Agent) -> bool:
-	if agent.task == LifePlanner.Task.FETCH_FOOD or agent.task == LifePlanner.Task.MOVE:
+	if agent.task in [LifePlanner.Task.FETCH_FOOD, LifePlanner.Task.ASK_HELP, LifePlanner.Task.MOVE]:
 		return true
 	return agent.task == LifePlanner.Task.REST and agent.task_target != agent.home and agent.current_building != agent.task_target
 
@@ -77,7 +77,7 @@ static func _decide(agent: Agent, life: TownLife, town: TownMap, day_float: floa
 	agent.task = choice["task"]
 	agent.task_target = choice["target"]
 	agent.decided_day = int(floor(day_float))
-	if agent.task == LifePlanner.Task.FETCH_FOOD:
+	if agent.task == LifePlanner.Task.FETCH_FOOD or agent.task == LifePlanner.Task.ASK_HELP:
 		_pack_for_the_trip(agent, life)
 	elif agent.task == LifePlanner.Task.REST and agent.task_target != agent.home:
 		_pack_for_the_trip(agent, life)
@@ -99,7 +99,7 @@ static func _pack_for_the_trip(agent: Agent, life: TownLife) -> void:
 
 static func _still_possible(agent: Agent, life: TownLife) -> bool:
 	match agent.task:
-		LifePlanner.Task.FETCH_FOOD:
+		LifePlanner.Task.FETCH_FOOD, LifePlanner.Task.ASK_HELP:
 			return agent.home != null and agent.task_target != null and agent.task_target != agent.home
 		LifePlanner.Task.MOVE:
 			return agent.task_target != null and agent.task_target != agent.home
@@ -126,22 +126,31 @@ static func _fetch(agent: Agent, life: TownLife, town: TownMap, day_float: float
 	var home: Household = life.household_of(agent.home)
 	if not agent.hauling:
 		var target: BuildingZone = agent.task_target
+		var asking: bool = agent.task == LifePlanner.Task.ASK_HELP
 		if not _at_door(agent, town, target):
-			_walk_to(agent, town, _door_front(town, target), &"TRAVEL")
+			_walk_to(agent, town, _door_front(town, target), &"ASK_HELP" if asking else &"TRAVEL")
 			return
 		agent.travelled = true
 		var store: Household = life.household_of(target)
-		var allowed: float = TownCustoms.takeable(store, agent)
+		var from_neighbour: bool = asking and not store.residents.is_empty()
+		var allowed: float = Leadership.aid_for(store, agent) if from_neighbour else TownCustoms.takeable(store, agent)
+		_look_inside(agent, store, day_float)
 		if allowed < 1.0:
 			agent.known_empty[target.building_id] = day_float
 		else:
-			life.take_food(store, agent, minf(allowed, maxf(0.0, LifeRules.CARRY_MAX - agent.stats.carried_food)))
+			var got: float = life.take_food(store, agent, minf(allowed, maxf(0.0, LifeRules.CARRY_MAX - agent.stats.carried_food)))
+			if from_neighbour and got > 0.0:
+				home.add_favour(target.building_id, SocialRules.FAVOUR_HELPED)
+				life.logged.emit("aid|%d|%d|%d" % [target.building_id, agent.home.building_id, int(day_float)], \
+					"%s分了 %d 份糧給%s" % [target.building_name, int(got), agent.home.building_name])
 		agent.hauling = true
 		home.incoming[agent.stats.agent_id] = agent.stats.carried_food
 
 	if not _at_door(agent, town, agent.home):
 		_walk_to(agent, town, _door_front(town, agent.home), &"HAUL" if agent.stats.carried_food > 0 else &"GO_HOME")
 		return
+	if agent.stats.carried_food > 0.0:
+		home.delivered_at = day_float
 	life.store_food(home, agent)
 	life.share_news(agent)
 	_finish(agent, life)
@@ -187,7 +196,8 @@ static func _move_house(agent: Agent, life: TownLife, town: TownMap, day_float: 
 		_walk_to(agent, town, _door_front(town, target), &"TRAVEL")
 		return
 	var household: Household = life.household_of(target)
-	if TownCustoms.accepts_newcomer(household, agent) and life.settle(agent, target):
+	_look_inside(agent, household, day_float)
+	if life.admit(agent, target):
 		life.share_news(agent)
 	else:
 		agent.refused[target.building_id] = day_float
@@ -206,14 +216,14 @@ static func _wander(agent: Agent, town: TownMap, rng: RandomNumberGenerator) -> 
 	_walk_to(agent, town, town.random_nearby_walkable_pos(around, LifeRules.WANDER_PX, rng), &"IDLE_WANDER")
 
 
-static func _go_home(agent: Agent, life: TownLife, town: TownMap, rng: RandomNumberGenerator) -> void:
+static func _go_home(agent: Agent, life: TownLife, town: TownMap, day_float: float) -> void:
 	var home: BuildingZone = agent.home
 	if home == null or home.is_breached() or not _enter(agent, home, town, &"SLEEP"):
-		_bed_down(agent, life, town, rng)
+		_bed_down(agent, life, town, day_float)
 
 
 ## Sleeps where they are, at home if it is near, as somebody's guest if not, or out in the open.
-static func _bed_down(agent: Agent, life: TownLife, town: TownMap, _rng: RandomNumberGenerator) -> void:
+static func _bed_down(agent: Agent, life: TownLife, town: TownMap, day_float: float) -> void:
 	if agent.current_building != null:
 		_stop(agent, &"SLEEP")
 		return
@@ -225,6 +235,8 @@ static func _bed_down(agent: Agent, life: TownLife, town: TownMap, _rng: RandomN
 	if agent.lodging == null or not _enter(agent, agent.lodging, town, &"SLEEP"):
 		agent.lodging = null
 		_stop(agent, &"CAMP")
+	elif agent.current_building == agent.lodging and agent.lodging != agent.home:
+		_look_inside(agent, life.household_of(agent.lodging), day_float)
 
 
 static func _can_lodge(agent: Agent, life: TownLife, building: BuildingZone) -> bool:
@@ -323,8 +335,19 @@ static func _is_desperate(agent: Agent, life: TownLife) -> bool:
 	return home == null or home.food < 1.0
 
 
-## Buildings passed on the way, and whether anyone seemed to live there.
-static func _notice_places(agent: Agent, town: TownMap, life: TownLife) -> void:
+## Buildings passed on the way: whether anyone seemed to live there, and food being carried in.
+static func _notice_places(agent: Agent, town: TownMap, life: TownLife, day_float: float) -> void:
 	for building: BuildingZone in town.buildings:
-		if building.door_world_pos.distance_squared_to(agent.position) <= LifeRules.NEAR_PX * LifeRules.NEAR_PX:
-			agent.known_places[building.building_id] = life.household_of(building).residents.is_empty()
+		if building.door_world_pos.distance_squared_to(agent.position) > LifeRules.NEAR_PX * LifeRules.NEAR_PX:
+			continue
+		var household: Household = life.household_of(building)
+		agent.known_places[building.building_id] = household.residents.is_empty()
+		if building != agent.home and household.delivered_at >= 0.0 \
+				and day_float - household.delivered_at <= SocialRules.DELIVERY_SEEN_HOURS / 24.0:
+			agent.seen[building.building_id] = {"food": LifeRules.CARRY_MAX, "people": household.residents.size(), "day": day_float}
+
+
+## What someone standing at or inside a building can see of its stores.
+static func _look_inside(agent: Agent, household: Household, day_float: float) -> void:
+	if household.building != agent.home:
+		agent.seen[household.building.building_id] = {"food": household.food, "people": household.residents.size(), "day": day_float}
