@@ -39,19 +39,34 @@ def report_life(runs: list[dict], days: int) -> None:
         print(f"seed {run['seed']}: day1 {humans[0]} d20 {humans[min(19, len(humans) - 1)]} "
               f"d40 {humans[min(39, len(humans) - 1)]} end {humans[-1]} | first starved d{run['first_starved']} "
               f"| extinct d{run['extinct_day']} | food {run['food'][0]}->{run['food'][-1]} | deaths {run['deaths']}")
+        print(f"    raids {run['raids']}/{run['raids_called']} (deadly {run['raids_deadly']}) thefts {run['thefts']} "
+              f"risings {run['risings']} overthrows {run['overthrows']} exiles {run['exiles']} "
+              f"strongholds stood {run['stood']} collapsed {run['collapsed']}")
 
 
 def check_peace(runs: list[dict]) -> None:
-    extinct = [r["seed"] for r in runs if r["extinct_day"]]
-    in_range = sum(1 for r in runs if 100 <= r["humans"][-1] <= 300)
-    starved = [r["first_starved"] for r in runs]
-    print("\nPeaceful targets (3a spec, item 10):")
-    verdict(not extinct, f"no town dies out (extinct: {len(extinct)})")
-    verdict(in_range >= 20, f"100-300 alive on day 100 in {in_range}/{len(runs)} runs (need 20)")
-    verdict(all(15 <= day <= 40 for day in starved),
-            f"first starvation on day {min(starved)}..{max(starved)} (need 15..40 in every run)")
-    ends = sorted(r["humans"][-1] for r in runs)
+    alive = [r for r in runs if not r["extinct_day"]]
+    in_range = sum(1 for r in runs if 60 <= r["humans"][-1] <= 300)
+    ends = sorted(r["humans"][-1] for r in alive) or [0]
+    both = sum(1 for r in runs if r["stood"] and r["collapsed"])
+    raids = sum(r["raids"] for r in runs)
+    deadly = sum(r["raids_deadly"] for r in runs)
+    deaths = sum(sum(r["deaths"].values()) for r in runs)
+    by_people = sum(r["deaths"].get("killed_by_people", 0) for r in runs)
+    print("\nPeaceful targets (3b spec, section 10):")
+    verdict(len(alive) >= 22, f"10: towns still alive: {len(alive)}/{len(runs)} (need 22)")
+    verdict(in_range >= 20, f"10: 60-300 alive on day 100 in {in_range}/{len(runs)} runs (need 20)")
+    verdict(ends[-1] >= 2 * ends[0], f"11: survivors differ between runs: {ends[0]}..{ends[-1]} (need max >= 2 x min)")
+    verdict(both >= 20, f"12: a stronghold that stood and one that fell from within: {both}/{len(runs)} runs (need 20)")
+    share = deadly / raids if raids else 0.0
+    verdict(0.10 <= share <= 0.35, f"13: raids that cost a life: {deadly}/{raids} = {share:.0%} (need 10%..35%)")
+    share = by_people / deaths if deaths else 0.0
+    verdict(0.03 <= share <= 0.25, f"13: deaths by human hands: {by_people}/{deaths} = {share:.0%} (need 3%..25%)")
+    for key in ("raids", "thefts", "overthrows", "exiles", "stood", "collapsed"):
+        print(f"  median {key} per run: {statistics.median(r[key] for r in runs)}")
     print(f"  alive at the end: min {ends[0]}, median {statistics.median(ends)}, max {ends[-1]}")
+    starved = [r["first_starved"] for r in runs]
+    print(f"  first starvation on day {min(starved)}..{max(starved)}")
 
 
 def check_outbreak(runs: list[dict], days: int) -> None:

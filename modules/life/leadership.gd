@@ -68,6 +68,7 @@ static func exile(household: Household, agent: Agent, life: TownLife) -> void:
 	if keeper != null and keeper.stats.conscience >= SocialRules.EXILE_NOTHING_CONSCIENCE:
 		life.take_food(household, agent, SocialRules.EXILE_PARCEL)
 	household.banned[agent.stats.agent_id] = true
+	life.count(&"exile")
 	_send_away(household, agent, life, &"exiled")
 	life.logged.emit("", "%s把%s趕走了" % [household.building.building_name, agent.stats.display_name])
 
@@ -144,6 +145,7 @@ static func try_overthrow(household: Household, life: TownLife, day_float: float
 		return &""
 
 	household.overthrow_day = day_float
+	life.count(&"rising")
 	var won: bool = supporters.size() * 2 > voters.size()
 	var loyal: Array[Agent] = [leader]
 	for resident: Agent in voters:
@@ -162,6 +164,7 @@ static func try_overthrow(household: Household, life: TownLife, day_float: float
 				heir = resident
 		if heir == null:
 			return &"lost"
+		life.count(&"overthrow")
 		household.leader = heir
 		for resident: Agent in household.residents:
 			clear_grievance(resident)
@@ -206,7 +209,7 @@ static func _scuffle(household: Household, one: Array[Agent], other: Array[Agent
 static func _send_away(household: Household, agent: Agent, life: TownLife, why: StringName) -> void:
 	life.raid_board.forget(agent)
 	agent.refused[household.building.building_id] = life.now
-	life.leave_home(agent)
+	life.leave_home(agent, why)
 	agent.left_because = why
 	agent.task = -1
 	agent.task_target = null

@@ -26,8 +26,10 @@ class Raid:
 
 
 var raids: Array[Raid] = []
-## How many raids have ever set out.
+## How many raids have ever set out, how many reached the other door, and how many of those cost a life.
 var started: int = 0
+var confronted: int = 0
+var deadly: int = 0
 
 var _life_ref: WeakRef = null
 
@@ -39,6 +41,8 @@ func _init(life: TownLife = null) -> void:
 func reset() -> void:
 	raids.clear()
 	started = 0
+	confronted = 0
+	deadly = 0
 
 
 ## The building this household's leader decides to rob this morning, or null.
@@ -228,6 +232,7 @@ func _gather(raid: Raid, day_float: float) -> void:
 func _confront(raid: Raid, arrived: Array[Agent], day_float: float) -> void:
 	var life: TownLife = _life()
 	var target: Household = life.household_of(raid.target)
+	confronted += 1
 	for member: Agent in arrived:
 		member.seen[raid.target.building_id] = {"food": target.food, "people": target.residents.size(), "day": day_float}
 	var defenders: Array[Agent] = _at_home(target)
@@ -274,6 +279,8 @@ func _fight(raid: Raid, day_float: float, rng: RandomNumberGenerator) -> void:
 		life.shot_fired.emit(shot["from"], shot["to"])
 	for target: Agent in result["hurt"]:
 		raid.hurt[target.stats.agent_id] = true
+	if raid.killed == 0 and not result["killed"].is_empty():
+		deadly += 1
 	raid.killed += result["killed"].size()
 
 	var target: Household = life.household_of(raid.target)

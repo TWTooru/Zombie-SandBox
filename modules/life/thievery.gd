@@ -26,6 +26,7 @@ static func steal(agent: Agent, target: Household, life: TownLife, rng: RandomNu
 	if amount < 1.0:
 		return &"empty"
 
+	life.count(&"theft")
 	var watching: int = 0
 	for resident: Agent in target.residents:
 		if resident != agent and Household.is_living(resident) and Household.is_home(resident):

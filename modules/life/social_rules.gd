@@ -159,3 +159,6 @@ const GRUDGE_ROBBED: float = 60.0
 const GRUDGE_REPELLED: float = 30.0
 const GRIEVANCE_RAID: float = 15.0
 const UPRIGHT_CONSCIENCE: float = 0.6
+
+## A household that opened with this many counts in the whole-game record.
+const STRONGHOLD_OPENING: int = 5

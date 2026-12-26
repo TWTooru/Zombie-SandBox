@@ -22,6 +22,8 @@ var now: float = 0.0
 ## True once the opening friendships have been made.
 var bonded: bool = false
 var raid_board: RaidBoard = RaidBoard.new(self)
+## Running totals for the whole-game record: thefts, overthrows, exiles.
+var tally: Dictionary = {}
 
 var _households: Dictionary = {}
 var _starved_today: Dictionary = {}
@@ -54,10 +56,15 @@ func reset() -> void:
 	_council_day = -1
 	bonded = false
 	raid_board.reset()
+	tally = {}
 	initial_food = 0.0
 	farmed_food = 0.0
 	eaten_food = 0.0
 	lost_food = 0.0
+
+
+func count(what: StringName) -> void:
+	tally[what] = int(tally.get(what, 0)) + 1
 
 
 func household_of(building: BuildingZone) -> Household:
@@ -67,7 +74,7 @@ func household_of(building: BuildingZone) -> Household:
 
 
 ## Makes the building the agent's home; false when every bed there is already somebody's.
-func settle(agent: Agent, building: BuildingZone) -> bool:
+func settle(agent: Agent, building: BuildingZone, why_left: StringName = &"moved") -> bool:
 	var household: Household = household_of(building)
 	if household == null:
 		return false
@@ -75,7 +82,7 @@ func settle(agent: Agent, building: BuildingZone) -> bool:
 		return true
 	if household.residents.size() >= building.max_occupants:
 		return false
-	leave_home(agent)
+	leave_home(agent, why_left)
 	if agent.last_home_id >= 0 and agent.last_home_id != building.building_id:
 		agent.stats.standing *= SocialRules.MOVED_STANDING
 		Leadership.clear_grievance(agent)
@@ -85,11 +92,11 @@ func settle(agent: Agent, building: BuildingZone) -> bool:
 	return true
 
 
-func leave_home(agent: Agent) -> void:
+func leave_home(agent: Agent, why: StringName = &"moved") -> void:
 	var household: Household = household_of(agent.home)
 	if household == null:
 		return
-	_remove_resident(household, agent)
+	_remove_resident(household, agent, why)
 	agent.last_home_id = agent.home.building_id
 	agent.home = null
 	agent.reasons = PackedStringArray()
@@ -108,7 +115,7 @@ func forget(agent: Agent) -> void:
 	else:
 		lost_food += carried
 	if household != null:
-		_remove_resident(household, agent)
+		_remove_resident(household, agent, &"killed_by_people" if agent.left_because == &"killed_by_people" else &"died")
 		if household.residents.is_empty():
 			logged.emit("moved|%d" % household.building.building_id, "%s沒有人住了" % household.building.building_name)
 	agent.home = null
@@ -134,7 +141,7 @@ func admit(agent: Agent, building: BuildingZone) -> bool:
 	var fed_up: bool = agent.home != null and agent.stats.grievance >= SocialRules.LEAVE_GRIEVANCE
 	var old_hands: Array[Agent] = household.residents.duplicate()
 	var strained: bool = household.food / float(old_hands.size() + 1) < SocialRules.STRANGER_DAYS
-	if not settle(agent, building):
+	if not settle(agent, building, &"grievance" if fed_up else &"moved"):
 		return false
 	agent.left_because = &"grievance" if fed_up else &""
 	if strained and household.leader != null:
@@ -256,6 +263,8 @@ func _open_morning(day: int, rng: RandomNumberGenerator) -> void:
 		_make_friends(rng)
 	_tend_friendships(rng)
 	for household: Household in _households.values():
+		if opening:
+			household.opening = household.residents.size()
 		household.served.clear()
 		var current: Agent = household.leader
 		if current != null and household.residents.size() >= 2:
@@ -485,7 +494,9 @@ func _place_of(agent: Agent) -> String:
 	return town.nearest_place_name(agent.position)
 
 
-func _remove_resident(household: Household, agent: Agent) -> void:
+func _remove_resident(household: Household, agent: Agent, why: StringName) -> void:
+	if agent in household.residents:
+		household.departures[why] = int(household.departures.get(why, 0)) + 1
 	household.residents.erase(agent)
 	household.incoming.erase(agent.stats.agent_id)
 	household.served.erase(agent.stats.agent_id)

@@ -28,6 +28,9 @@ var delivered_at: float = -1.0
 var exiled_day: float = -INF
 var overthrow_day: float = -INF
 var last_raid_day: float = -INF
+## Residents at the first morning, and why those who left did: reason -> count.
+var opening: int = 0
+var departures: Dictionary = {}
 
 
 func _init(zone: BuildingZone = null) -> void:
@@ -72,6 +75,28 @@ func acting_leader() -> Agent:
 		if is_living(resident) and is_home(resident) and (best == null or resident.stats.standing > best.stats.standing):
 			best = resident
 	return best
+
+
+## For the whole-game record: a sizeable household that lasted (&"stood"), one brought down
+## from within (&"collapsed"), or neither (&"").
+func outcome() -> StringName:
+	if opening < SocialRules.STRONGHOLD_OPENING:
+		return &""
+	var living: int = 0
+	for resident: Agent in residents:
+		if is_living(resident):
+			living += 1
+	if living >= 2:
+		return &"stood"
+	if living > 0:
+		return &""
+	var lost: int = 0
+	var strife: int = 0
+	for why: StringName in departures:
+		lost += departures[why]
+		if why == &"exiled" or why == &"grievance" or why == &"killed_by_people":
+			strife += departures[why]
+	return &"collapsed" if lost > 0 and strife * 2 >= lost else &""
 
 
 ## Whose rules the household lives by, home or not.

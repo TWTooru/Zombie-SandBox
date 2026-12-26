@@ -66,8 +66,25 @@ func _run() -> void:
 		"converted": _converted,
 		"flee_bites": _flee_bites,
 		"flee_bites_toward": _flee_bites_toward,
+		"raids_called": _sim.town_life.raid_board.started,
+		"raids": _sim.town_life.raid_board.confronted,
+		"raids_deadly": _sim.town_life.raid_board.deadly,
+		"thefts": int(_sim.town_life.tally.get(&"theft", 0)),
+		"risings": int(_sim.town_life.tally.get(&"rising", 0)),
+		"overthrows": int(_sim.town_life.tally.get(&"overthrow", 0)),
+		"exiles": int(_sim.town_life.tally.get(&"exile", 0)),
+		"stood": _outcomes(&"stood"),
+		"collapsed": _outcomes(&"collapsed"),
 	}))
 	get_tree().quit()
+
+
+func _outcomes(wanted: StringName) -> int:
+	var total: int = 0
+	for building: BuildingZone in _sim.town_map.buildings:
+		if _sim.town_life.household_of(building).outcome() == wanted:
+			total += 1
+	return total
 
 
 func _on_died(agent: Node2D, cause: StringName) -> void:

@@ -42,6 +42,7 @@ func run(runner: Node) -> bool:
 	_test_punishment()
 	_test_night_work()
 	_test_reasons()
+	_test_histories()
 
 	_end_scene()
 	_town.free()
@@ -915,3 +916,44 @@ func _test_reasons() -> void:
 	_runner.assert_true(why == PackedStringArray(["餓了 4 天", "家裡只剩 1 天的糧", "膽子大"]), "top reasons come first: three at most, only what pushes %s" % str(why))
 	facts["conscience"] = 0.5
 	_runner.assert_true(Reasons.explain({"low_conscience": 50.0}, facts).is_empty(), "top reasons come first: an ordinary conscience is no reason")
+
+
+## What became of a stronghold, from three made-up pasts.
+func _test_histories() -> void:
+	var house: BuildingZone = _house(0)
+	_new_scene()
+	var household: Household = _household(house, 6, 0.3, 500.0)
+	_pass_days(1)
+	_runner.assert_eq(household.opening, 6, "histories: how many it started with")
+	_runner.assert_eq(household.outcome(), &"stood", "histories: still standing")
+
+	_new_scene()
+	household = _household(house, 6, 0.7, 0.0)
+	_pass_days(1)
+	for resident: Agent in household.residents.duplicate():
+		resident.stats.hp = 0.0
+		_life.forget(resident)
+	_runner.assert_eq(int(household.departures[&"died"]), 6, "histories: starved out")
+	_runner.assert_eq(household.outcome(), &"", "histories: hunger is not infighting")
+
+	_new_scene()
+	household = _household(house, 6, 0.3, 500.0)
+	_pass_days(1)
+	Leadership.exile(household, household.residents[5], _life)
+	Leadership.exile(household, household.residents[4], _life)
+	var fallen: Agent = household.residents[3]
+	fallen.left_because = &"killed_by_people"
+	fallen.stats.hp = 0.0
+	_life.forget(fallen)
+	_life.leave_home(household.residents[2])
+	for resident: Agent in household.residents.duplicate():
+		resident.stats.hp = 0.0
+		_life.forget(resident)
+	_runner.assert_eq(int(household.departures[&"exiled"]), 2, "histories: thrown out")
+	_runner.assert_eq(int(household.departures[&"killed_by_people"]), 1, "histories: killed")
+	_runner.assert_eq(household.outcome(), &"collapsed", "histories: brought down from within")
+
+	_new_scene()
+	household = _household(house, 4, 0.7, 500.0)
+	_pass_days(1)
+	_runner.assert_eq(household.outcome(), &"", "histories: a small household is not counted")
