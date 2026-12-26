@@ -67,7 +67,10 @@ const SOUTH_BRIDGE_Y: Vector2i = Vector2i(128, 131)
 const RURAL_ROAD_X: Vector2i = Vector2i(215, 216)
 const RURAL_ROAD_Y: Vector2i = Vector2i(24, 156)
 
+signal door_repaired(building: BuildingZone)
+
 var buildings: Array[BuildingZone] = []
+var farmland_rect: Rect2i = Rect2i()
 var landmarks: Array[Dictionary] = []
 var nav_grid: NavigationGrid = NavigationGrid.new()
 var tile_layer: TileMapLayer = null
@@ -411,7 +414,7 @@ func _populate_east_shore(
 	var farm_in_north: bool = rng.randi_range(0, 1) == 0
 
 	var farm_rect := Rect2i(226, 22 if farm_in_north else 136, 26, 18)
-	var farmland_rect := Rect2i(221, 14 if farm_in_north else 126, 38, 42)
+	farmland_rect = Rect2i(221, 14 if farm_in_north else 126, 38, 42)
 	_paint_farmland_on_grass(tile_kinds, farmland_rect)
 	var farm := _place_building(
 		tile_kinds, next_id, "偏遠農場",
@@ -787,6 +790,7 @@ func repair_building_door(building: BuildingZone) -> void:
 	nav_grid.set_door(building.door_tile, true)
 	if tile_layer != null:
 		tile_layer.set_cell(building.door_tile, 0, _atlas_coords(TILE_DOOR_CLOSED))
+	door_repaired.emit(building)
 
 
 ## Returns the name of the building or bridge closest to world_pos.

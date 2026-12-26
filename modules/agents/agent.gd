@@ -12,6 +12,11 @@ var path_index: int = 0
 var current_building: RefCounted = null
 var target_building: BuildingZone = null
 var target_drop: SupplyDrop = null
+var home: BuildingZone = null
+## Day float of the next wake-up; 0 until everyday life first sees this agent.
+var next_wake: float = 0.0
+var ate_day: int = -1
+var worked_today: bool = false
 var attack_cooldown: float = 0.0
 var reload_accum: float = 0.0
 var cached_goal_tile: Vector2i = Vector2i(-1, -1)
@@ -33,6 +38,10 @@ func setup(id: int, initial_role: int, rng: RandomNumberGenerator) -> void:
 	current_building = null
 	target_building = null
 	target_drop = null
+	home = null
+	next_wake = 0.0
+	ate_day = -1
+	worked_today = false
 	attack_cooldown = 0.0
 	reload_accum = 0.0
 	cached_goal_tile = Vector2i(-1, -1)
@@ -63,7 +72,7 @@ func smite() -> void:
 
 
 ## Applies damage and optional zombie infection roll; returns &"alive", &"converting", or &"dead".
-func apply_bite_or_damage(damage: float, from_zombie: bool, infection_chance: float, rng: RandomNumberGenerator) -> StringName:
+func apply_bite_or_damage(damage: float, from_zombie: bool, infection_chance: float, rng: RandomNumberGenerator, cause: StringName = &"killed") -> StringName:
 	if stats.is_converting:
 		return &"converting"
 
@@ -88,7 +97,7 @@ func apply_bite_or_damage(damage: float, from_zombie: bool, infection_chance: fl
 				stats.conversion_hours_left = DEFAULT_CONVERSION_HOURS
 			stats.state_name = &"CONVERTING"
 			return &"converting"
-		_emit_agent_died(&"killed")
+		_emit_agent_died(cause)
 		return &"dead"
 
 	return &"alive"

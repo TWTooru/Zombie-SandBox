@@ -40,6 +40,8 @@ var is_infected: bool = false
 var is_converting: bool = false
 var conversion_hours_left: float = 0.0
 var long_term_scale: float = 1.0
+var hunger: float = 0.0
+var carried_food: float = 0.0
 
 
 ## Initializes stats and clamped traits [0.2, 1.0] from an RNG for the given id and role.
@@ -51,6 +53,8 @@ func roll_from_rng(id: int, initial_role: int, rng: RandomNumberGenerator) -> vo
 	is_converting = false
 	conversion_hours_left = 0.0
 	long_term_scale = 1.0
+	hunger = 0.0
+	carried_food = 0.0
 	kills = 0
 	days_survived = 0
 	state_name = &"IDLE_WANDER"
@@ -97,7 +101,10 @@ func apply_mutation(new_mutation: int, stat_scale: float = 1.0) -> void:
 ## Returns movement speed in world pixels per second.
 func get_move_speed(is_night: bool, zombie_speed_mult: float) -> float:
 	if role != Role.ZOMBIE:
-		return 38.0 + 20.0 * fitness
+		var pace: float = 38.0 + 20.0 * fitness
+		if hunger >= LifeRules.WEAK or hp < LifeRules.WOUNDED_HP:
+			pace *= LifeRules.SLOW_FACTOR
+		return pace
 	var speed: float = 28.0 * zombie_speed_mult * long_term_scale
 	if mutation == Mutation.RUNNER:
 		speed *= 1.6

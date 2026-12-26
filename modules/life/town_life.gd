@@ -1,0 +1,314 @@
+class_name TownLife
+extends RefCounted
+
+## Everyday life of the whole town: households, the daily meal, hunger, wounds, farm work, and repairs.
+## The food books always balance: initial + farmed == eaten + lost + what is stored and carried.
+
+signal logged(key: String, text: String)
+
+const EPSILON: float = 0.001
+
+var town: TownMap = null
+var initial_food: float = 0.0
+var farmed_food: float = 0.0
+var eaten_food: float = 0.0
+var lost_food: float = 0.0
+var accident_chance: float = LifeRules.ACCIDENT_CHANCE
+
+var _households: Dictionary = {}
+var _starved_today: Dictionary = {}
+
+
+## Stocks every building of a freshly generated town.
+func setup(new_town: TownMap, rng: RandomNumberGenerator) -> void:
+	reset()
+	town = new_town
+	for building: BuildingZone in town.buildings:
+		var household := Household.new(building)
+		household.food = LifeRules.starting_food(building, rng)
+		initial_food += household.food
+		_households[building.building_id] = household
+	if not town.door_repaired.is_connected(_on_door_repaired):
+		town.door_repaired.connect(_on_door_repaired)
+	var bus := _get_sim_events()
+	if bus != null and not bus.building_breached.is_connected(_on_building_breached):
+		bus.building_breached.connect(_on_building_breached)
+
+
+func reset() -> void:
+	_households.clear()
+	_starved_today.clear()
+	initial_food = 0.0
+	farmed_food = 0.0
+	eaten_food = 0.0
+	lost_food = 0.0
+
+
+func household_of(building: BuildingZone) -> Household:
+	if building == null:
+		return null
+	return _households.get(building.building_id, null)
+
+
+## Makes the building the agent's home; false when every bed there is already somebody's.
+func settle(agent: Agent, building: BuildingZone) -> bool:
+	var household: Household = household_of(building)
+	if household == null:
+		return false
+	if agent.home == building:
+		return true
+	if household.residents.size() >= building.max_occupants:
+		return false
+	leave_home(agent)
+	household.residents.append(agent)
+	agent.home = building
+	return true
+
+
+func leave_home(agent: Agent) -> void:
+	var household: Household = household_of(agent.home)
+	if household == null:
+		return
+	_remove_resident(household, agent)
+	agent.home = null
+	if household.residents.is_empty():
+		logged.emit("moved|%d" % household.building.building_id, "%s的住戶全部搬走了" % household.building.building_name)
+
+
+## Drops an agent who died or turned: their food goes to the pantry if they fell at home, otherwise it is lost.
+func forget(agent: Agent) -> void:
+	var household: Household = household_of(agent.home)
+	var carried: float = agent.stats.carried_food
+	agent.stats.carried_food = 0.0
+	if household != null and is_at_home(agent):
+		household.food += carried
+	else:
+		lost_food += carried
+	if household != null:
+		_remove_resident(household, agent)
+	agent.home = null
+
+
+## Inside the home, or close enough to its door to eat from the pantry.
+func is_at_home(agent: Agent) -> bool:
+	if agent.home == null:
+		return false
+	return agent.home.world_rect.has_point(agent.position) \
+		or agent.position.distance_to(agent.home.door_world_pos) <= LifeRules.NEAR_PX
+
+
+func nearest_with_space(pos: Vector2) -> BuildingZone:
+	var best: BuildingZone = null
+	var best_dist: float = INF
+	for building: BuildingZone in town.buildings:
+		if household_of(building).residents.size() >= building.max_occupants:
+			continue
+		var dist: float = building.door_world_pos.distance_squared_to(pos)
+		if dist < best_dist:
+			best_dist = dist
+			best = building
+	return best
+
+
+## Rations taken out of a pantry into somebody's pack; returns what was actually there.
+func take_food(household: Household, agent: Agent, amount: float) -> float:
+	var taken: float = clampf(amount, 0.0, household.food)
+	var before: float = household.food
+	household.food -= taken
+	agent.stats.carried_food += taken
+	_note_if_emptied(household, before)
+	return taken
+
+
+func store_food(household: Household, agent: Agent) -> void:
+	household.food += agent.stats.carried_food
+	agent.stats.carried_food = 0.0
+
+
+func total_food(agents: Array[Agent]) -> float:
+	var total: float = 0.0
+	for household: Household in _households.values():
+		total += household.food
+	for agent: Agent in agents:
+		if is_instance_valid(agent) and agent.stats.role != AgentStats.Role.ZOMBIE:
+			total += agent.stats.carried_food
+	return total
+
+
+## Advances work in progress by `hours` and serves every wake-up that has come due by `day_float`.
+func tick(agents: Array[Agent], day_float: float, hours: float, rng: RandomNumberGenerator) -> void:
+	var due: Array[Agent] = []
+	var start: float = day_float - hours / 24.0
+	for agent: Agent in agents:
+		if not _is_living(agent):
+			continue
+		_work(agent, hours)
+		if agent.next_wake <= 0.0:
+			agent.next_wake = _first_wake(agent, start)
+		if agent.next_wake <= day_float:
+			due.append(agent)
+
+	# One calendar day at a time, so a long step shares food the same way many short ones do.
+	while not due.is_empty():
+		due.sort_custom(_wakes_before)
+		var day: int = int(floor(due[0].next_wake))
+		var later: Array[Agent] = []
+		for agent: Agent in due:
+			if int(floor(agent.next_wake)) == day and _is_living(agent):
+				_wake(agent, agents, day, rng)
+				agent.next_wake += 1.0
+			if _is_living(agent) and agent.next_wake <= day_float:
+				later.append(agent)
+		due = later
+
+
+func wake_hour(agent: Agent) -> float:
+	return LifeRules.WAKE_FROM + fmod(agent.stats.agent_id * 0.618034, 1.0) * (LifeRules.WAKE_TO - LifeRules.WAKE_FROM)
+
+
+func _first_wake(agent: Agent, start: float) -> float:
+	var wake: float = floor(start) + wake_hour(agent) / 24.0
+	return wake if wake >= start else wake + 1.0
+
+
+func _wakes_before(a: Agent, b: Agent) -> bool:
+	if a.next_wake == b.next_wake:
+		return a.stats.agent_id < b.stats.agent_id
+	return a.next_wake < b.next_wake
+
+
+func _is_living(agent: Agent) -> bool:
+	return is_instance_valid(agent) and agent.stats.role != AgentStats.Role.ZOMBIE \
+		and not agent.stats.is_converting and agent.stats.hp > 0.0
+
+
+## Yesterday's accident, then breakfast, then what a full or empty stomach does to the body.
+func _wake(agent: Agent, agents: Array[Agent], day: int, rng: RandomNumberGenerator) -> void:
+	if agent.worked_today and rng.randf() < accident_chance:
+		agent.stats.hp = maxf(1.0, agent.stats.hp - LifeRules.ACCIDENT_DAMAGE)
+	agent.worked_today = false
+
+	var got: float = _eat(agent, day)
+	var missed: float = 1.0 - got
+	if missed > EPSILON:
+		agent.stats.hunger += missed
+	else:
+		agent.stats.hunger = maxf(0.0, agent.stats.hunger - 1.0)
+
+	if agent.stats.hunger >= LifeRules.STARVING:
+		var place: String = _place_of(agent)
+		if agent.apply_bite_or_damage(LifeRules.STARVE_DAMAGE, false, 0.0, rng, &"starved") == &"dead":
+			_log_starvation(place, day)
+	elif agent.stats.hunger < LifeRules.HUNGRY and agent.stats.hp < agent.stats.max_hp:
+		var rate: float = LifeRules.HOSPITAL_HEAL_PER_DAY if _in_hospital(agent) else LifeRules.HEAL_PER_DAY
+		agent.stats.hp = minf(agent.stats.max_hp, agent.stats.hp + rate)
+
+
+## One ration: from the home pantry when at home, topped up from the pack. Returns how much was eaten.
+func _eat(agent: Agent, day: int) -> float:
+	var got: float = 0.0
+	var household: Household = household_of(agent.home)
+	if household != null and is_at_home(agent) and household.food > 0.0:
+		var before: float = household.food
+		got = minf(_ration(household, agent, day), household.food)
+		household.food -= got
+		_note_if_emptied(household, before)
+	agent.ate_day = day
+	var from_pack: float = minf(1.0 - got, agent.stats.carried_food)
+	agent.stats.carried_food -= from_pack
+	got += from_pack
+	eaten_food += got
+	return got
+
+
+## A full ration while there is enough; otherwise an even share among those at home yet to eat.
+func _ration(household: Household, agent: Agent, day: int) -> float:
+	var waiting: int = 0
+	for resident: Agent in household.residents:
+		if _is_living(resident) and resident.ate_day != day and (resident == agent or is_at_home(resident)):
+			waiting += 1
+	return minf(1.0, household.food / float(maxi(waiting, 1)))
+
+
+func _work(agent: Agent, hours: float) -> void:
+	var state: StringName = agent.stats.state_name
+	if state != &"WORK_FARM" and state != &"REPAIR_DOOR":
+		return
+	var household: Household = household_of(agent.home)
+	if household == null:
+		return
+	var effort: float = hours * (0.5 if agent.stats.hunger >= LifeRules.WEAK else 1.0)
+	var building: BuildingZone = household.building
+	if state == &"WORK_FARM":
+		if building.building_type != BuildingZone.BuildingType.FARM:
+			return
+		household.food += effort * LifeRules.FARM_FOOD_PER_HOUR
+		farmed_food += effort * LifeRules.FARM_FOOD_PER_HOUR
+		agent.worked_today = true
+		return
+
+	if building.door_hp >= building.max_door_hp:
+		return
+	agent.worked_today = true
+	if building.is_breached():
+		household.repair_progress += effort * LifeRules.REPAIR_PER_HOUR
+		if household.repair_progress >= building.max_door_hp - EPSILON:
+			town.repair_building_door(building)
+			_log_repaired(building)
+	else:
+		building.door_hp = minf(building.max_door_hp, building.door_hp + effort * LifeRules.REPAIR_PER_HOUR)
+		if building.door_hp >= building.max_door_hp:
+			_log_repaired(building)
+
+
+func _in_hospital(agent: Agent) -> bool:
+	var building := agent.current_building as BuildingZone
+	if building == null and is_at_home(agent):
+		building = agent.home
+	return building != null and building.building_type == BuildingZone.BuildingType.HOSPITAL
+
+
+func _place_of(agent: Agent) -> String:
+	if is_at_home(agent):
+		return agent.home.building_name
+	return town.nearest_place_name(agent.position)
+
+
+func _remove_resident(household: Household, agent: Agent) -> void:
+	household.residents.erase(agent)
+	household.incoming.erase(agent.stats.agent_id)
+
+
+func _note_if_emptied(household: Household, food_before: float) -> void:
+	if food_before > EPSILON and household.food <= EPSILON:
+		logged.emit("empty|%d" % household.building.building_id, "%s的存糧見底了" % household.building.building_name)
+
+
+## Deaths at one place on one day share a line.
+func _log_starvation(place: String, day: int) -> void:
+	var key: String = "starved|%s|%d" % [place, day]
+	_starved_today[key] = int(_starved_today.get(key, 0)) + 1
+	logged.emit(key, "%s有 %d 人餓死" % [place, _starved_today[key]])
+
+
+func _log_repaired(building: BuildingZone) -> void:
+	logged.emit("", "%s的大門修好了" % building.building_name)
+
+
+func _on_door_repaired(building: BuildingZone) -> void:
+	var household: Household = household_of(building)
+	if household != null:
+		household.repair_progress = 0.0
+
+
+func _on_building_breached(building_id: int, _building_name: String, _cause: StringName) -> void:
+	var household: Household = _households.get(building_id, null)
+	if household != null:
+		household.repair_progress = 0.0
+
+
+func _get_sim_events() -> SimEventsBus:
+	var main_loop: MainLoop = Engine.get_main_loop()
+	if main_loop is SceneTree:
+		return (main_loop as SceneTree).root.get_node_or_null(^"SimEvents") as SimEventsBus
+	return null
