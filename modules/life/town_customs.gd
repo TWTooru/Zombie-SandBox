@@ -13,7 +13,11 @@ static func takeable(household: Household, agent: Agent) -> float:
 		return 0.0
 	if agent != null and household.grudge_against(agent) >= SocialRules.GRUDGE_BITTER:
 		return 0.0
-	var keep: float = SocialRules.KEEP_GENEROUS if household.keeper().stats.conscience >= SocialRules.GIVE_CONSCIENCE else SocialRules.KEEP_STINGY
+	var keeper: Agent = household.keeper()
+	# Everyone who lives here has been bitten and is turning: nobody is left to keep anything back.
+	if keeper == null:
+		return household.food
+	var keep: float = SocialRules.KEEP_GENEROUS if keeper.stats.conscience >= SocialRules.GIVE_CONSCIENCE else SocialRules.KEEP_STINGY
 	return maxf(0.0, household.food - keep * household.residents.size())
 
 

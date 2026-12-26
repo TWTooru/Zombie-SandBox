@@ -453,6 +453,15 @@ func _test_outsiders_food() -> void:
 	household.add_grudge(_house(1).building_id, 30.0)
 	_runner.assert_eq(TownCustoms.takeable(household, outsider), 0.0, "market owner may hoard: nothing for enemies")
 
+	# Bitten and down, but not yet risen: they still live here, and nobody is left to keep anything back.
+	for type: int in [BuildingZone.BuildingType.SUPERMARKET, BuildingZone.BuildingType.FARM]:
+		_new_scene()
+		var fallen: Household = _household(_building(type), 3, 0.7, 500.0)
+		outsider = _stranger(fallen.building.door_world_pos)
+		for resident: Agent in fallen.residents:
+			resident.stats.is_converting = true
+		_runner.assert_eq(TownCustoms.takeable(fallen, outsider), 500.0, "everyone there is turning: the stores are open")
+
 
 func _test_help() -> void:
 	var giver_house: BuildingZone = _house(0)
