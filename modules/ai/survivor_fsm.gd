@@ -42,7 +42,9 @@ static func _decide_survivor(agent: Agent, ctx: Dictionary) -> void:
 	var acc_mult: float = cfg.weapon_accuracy_multiplier if cfg != null else 1.0
 
 	var sight_radius: float = agent.stats.get_sight_radius(is_night)
+	var speed_mult: float = cfg.zombie_speed_multiplier if cfg != null else 1.0
 	var visible_zombies: Array[Agent] = _query_visible_zombies(agent.position, sight_radius, grid)
+	var threats: Array[Agent] = []  # visible zombies with no wall in between
 	var nearest_zombie: Agent = null
 	var nearest_dist_sq: float = INF
 	var zombies_within_48: int = 0
@@ -63,6 +65,7 @@ static func _decide_survivor(agent: Agent, ctx: Dictionary) -> void:
 	for z: Agent in visible_zombies:
 		if TownMap.is_wall_occluded(agent.position, z.position, town):
 			continue
+		threats.append(z)
 		var d_sq: float = agent.position.distance_squared_to(z.position)
 		if d_sq < nearest_dist_sq:
 			nearest_dist_sq = d_sq
@@ -115,14 +118,14 @@ static func _decide_survivor(agent: Agent, ctx: Dictionary) -> void:
 			and zombies_within_48 <= max_close_zombies
 		)
 		if can_engage:
-			_engage_combat(agent, nearest_zombie, nearest_dist_sq, town, sound, rng, infinite_ammo, noise_mult, acc_mult, is_night)
+			_engage_combat(agent, nearest_zombie, nearest_dist_sq, town, sound, rng, infinite_ammo, noise_mult, acc_mult, is_night, speed_mult)
 			return
-		_flee_to_shelter(agent, town, sound, rng, noise_mult, nearest_zombie, visible_zombies, evacuated_building)
+		_flee_to_shelter(agent, town, sound, rng, noise_mult, threats, visible_zombies, evacuated_building, is_night, speed_mult)
 		return
 
 	# No visible zombie threat
 	if is_night and agent.stats.state_name == &"FLEE_TO_SHELTER":
-		_flee_to_shelter(agent, town, sound, rng, noise_mult, null, visible_zombies, evacuated_building)
+		_flee_to_shelter(agent, town, sound, rng, noise_mult, threats, visible_zombies, evacuated_building, is_night, speed_mult)
 		return
 
 	var was_fetching: bool = agent.stats.state_name == &"FETCH_SUPPLY"
@@ -209,11 +212,37 @@ static func _query_visible_zombies(pos: Vector2, sight_radius: float, grid: Spat
 	return result
 
 
+## True when the survivor gets to the door before every zombie and does not walk past one on the way.
+## `zombies` are the ones the survivor can see with no wall in between.
+static func is_door_reachable_first(
+	agent: Agent,
+	building: BuildingZone,
+	zombies: Array[Agent],
+	is_night: bool,
+	zombie_speed_mult: float
+) -> bool:
+	var to_door: Vector2 = building.door_world_pos - agent.position
+	var door_dist: float = to_door.length()
+	var own_time: float = door_dist / maxf(agent.stats.get_move_speed(is_night, 1.0), 0.001)
+	for z: Agent in zombies:
+		if not _is_living_zombie(z):
+			continue
+		var zombie_speed: float = maxf(z.stats.get_move_speed(is_night, zombie_speed_mult), 0.001)
+		if z.position.distance_to(building.door_world_pos) / zombie_speed <= own_time:
+			return false
+		var to_zombie: Vector2 = z.position - agent.position
+		if to_zombie.length() < door_dist and to_door.normalized().dot(to_zombie.normalized()) > 0.5:
+			return false
+	return true
+
+
+## `door_filter`, when given, rejects buildings the survivor cannot safely run to.
 static func _find_safe_shelter_from_zombies(
 	world_pos: Vector2,
 	town: TownMap,
 	visible_zombies: Array[Agent],
-	excluded_building: BuildingZone = null
+	excluded_building: BuildingZone = null,
+	door_filter: Callable = Callable()
 ) -> BuildingZone:
 	if town == null:
 		return null
@@ -225,6 +254,8 @@ static func _find_safe_shelter_from_zombies(
 		if not b.can_enter():
 			continue
 		if _building_contains_zombie(b, visible_zombies):
+			continue
+		if door_filter.is_valid() and not door_filter.call(b):
 			continue
 		var d_sq: float = b.door_world_pos.distance_squared_to(world_pos)
 		if d_sq < best_dist_sq:
@@ -261,13 +292,15 @@ static func _engage_combat(
 	infinite_ammo: bool,
 	noise_mult: float,
 	acc_mult: float,
-	is_night: bool
+	is_night: bool,
+	zombie_speed_mult: float
 ) -> void:
 	if not _is_living_zombie(target):
 		return
 	var has_usable_ammo: bool = agent.stats.ammo > 0 or infinite_ammo
 	if not has_usable_ammo:
-		_flee_to_shelter(agent, town, sound, rng, noise_mult, target, [target] as Array[Agent], null)
+		var only: Array[Agent] = [target]
+		_flee_to_shelter(agent, town, sound, rng, noise_mult, only, only, null, is_night, zombie_speed_mult)
 		return
 
 	agent.target_building = null
@@ -312,9 +345,11 @@ static func _flee_to_shelter(
 	sound: SoundManager,
 	rng: RandomNumberGenerator,
 	noise_mult: float,
-	nearest_zombie: Agent = null,
-	visible_zombies: Array[Agent] = [],
-	excluded_building: BuildingZone = null
+	threats: Array[Agent],
+	visible_zombies: Array[Agent],
+	excluded_building: BuildingZone,
+	is_night: bool,
+	zombie_speed_mult: float
 ) -> void:
 	var prev_state: StringName = agent.stats.state_name
 	agent.stats.state_name = &"FLEE_TO_SHELTER"
@@ -325,10 +360,13 @@ static func _flee_to_shelter(
 		agent.target_building = null
 		return
 
-	var shelter: BuildingZone = _find_safe_shelter_from_zombies(agent.position, town, visible_zombies, excluded_building)
+	# Someone already past a door is safest staying in, whatever stands outside it.
+	var door_filter := func(b: BuildingZone) -> bool:
+		return b.world_rect.has_point(agent.position) or is_door_reachable_first(agent, b, threats, is_night, zombie_speed_mult)
+	var shelter: BuildingZone = _find_safe_shelter_from_zombies(agent.position, town, visible_zombies, excluded_building, door_filter)
 	if shelter == null:
 		agent.target_building = null
-		_flee_outdoors_away_from_threat(agent, town, nearest_zombie, excluded_building, rng)
+		_flee_outdoors_away_from_threat(agent, town, threats, excluded_building, rng)
 		return
 
 	agent.target_building = shelter
@@ -366,7 +404,7 @@ static func _flee_to_shelter(
 static func _flee_outdoors_away_from_threat(
 	agent: Agent,
 	town: TownMap,
-	nearest_zombie: Agent,
+	threats: Array[Agent],
 	excluded_building: BuildingZone,
 	rng: RandomNumberGenerator
 ) -> void:
@@ -392,22 +430,33 @@ static func _flee_outdoors_away_from_threat(
 		agent.path_index = 0
 		return
 
-	if nearest_zombie != null and is_instance_valid(nearest_zombie):
-		var away: Vector2 = agent.position - nearest_zombie.position
-		var base_dir: Vector2 = away.normalized() if away.length_squared() > 0.001 else Vector2.RIGHT
+	# Every visible zombie pushes away, the closer the harder.
+	var repel := Vector2.ZERO
+	var nearest: Agent = null
+	for z: Agent in threats:
+		if not is_instance_valid(z):
+			continue
+		var away: Vector2 = agent.position - z.position
+		repel += away.normalized() / maxf(away.length(), 1.0)
+		if nearest == null or away.length_squared() < agent.position.distance_squared_to(nearest.position):
+			nearest = z
+
+	if nearest != null:
+		var base_dir: Vector2 = repel.normalized() if repel.length_squared() > 0.000001 else Vector2.RIGHT
 		var candidate_dirs: Array[Vector2] = [
 			base_dir,
 			base_dir.rotated(PI * 0.5),
 			base_dir.rotated(-PI * 0.5),
 			-base_dir,
 		]
+		var gap: float = agent.position.distance_to(nearest.position)
 		for dir: Vector2 in candidate_dirs:
 			var dest: Vector2 = town.nav_grid.clamp_to_walkable(
 				agent.position + dir * FLEE_FALLBACK_DISTANCE_PX,
 				agent.position,
 				false
 			)
-			if dest.distance_squared_to(agent.position) > 4.0:
+			if dest.distance_squared_to(agent.position) > 4.0 and dest.distance_to(nearest.position) >= gap:
 				var computed: PackedVector2Array = town.nav_grid.find_world_path(agent.position, dest, false)
 				agent.path = computed if not computed.is_empty() else PackedVector2Array([dest])
 				agent.path_index = 0

@@ -305,7 +305,7 @@ func run(runner: Node) -> bool:
 	if west_building != null:
 		evac_civ.position = west_building.get_inside_door_world_pos(TownMap.TILE_SIZE)
 		threat_z.position = west_building.world_rect.get_center()
-		SurvivorFSM._flee_outdoors_away_from_threat(evac_civ, town, threat_z, west_building, rng)
+		SurvivorFSM._flee_outdoors_away_from_threat(evac_civ, town, [threat_z] as Array[Agent], west_building, rng)
 		runner.assert_true(not evac_civ.path.is_empty(), "west-door evacuation assigns a path")
 		if not evac_civ.path.is_empty():
 			var evac_end_tile: Vector2i = town.nav_grid.world_to_tile(evac_civ.path[evac_civ.path.size() - 1])
