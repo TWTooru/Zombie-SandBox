@@ -58,6 +58,10 @@ func set_raiding(raiding: bool) -> void:
 	queue_redraw()
 
 
+func is_raiding() -> bool:
+	return _raiding
+
+
 ## Advances walk-cycle animation, facing flip, hit flash, converting tint, and tracer fade.
 func update_animation(real_delta: float, is_moving: bool, facing_x: float, is_converting: bool) -> void:
 	if sprite == null:

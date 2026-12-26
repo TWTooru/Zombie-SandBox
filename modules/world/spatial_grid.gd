@@ -93,30 +93,28 @@ func query_radius(world_pos: Vector2, radius: float, role_filter: int = -1) -> A
 			var cell := Vector2i(cx, cy)
 			if not _cells.has(cell):
 				continue
+			# The hot path of every step: nothing is allocated, and the far ones are dropped first.
 			var bucket: Dictionary = _cells[cell]
-			var stale_ids: Array[int] = []
-			for id_variant in bucket.keys():
-				var id: int = int(id_variant)
-				var a: Variant = bucket[id_variant]
-				if a == null or not is_instance_valid(a):
-					stale_ids.append(id)
+			var stale_ids: Variant = null
+			for id: int in bucket:
+				if (_agent_pos[id] as Vector2).distance_squared_to(world_pos) > r_sq:
 					continue
-				var node := a as Node2D
-				if node == null:
-					stale_ids.append(id)
-					continue
-				var pos: Vector2 = _agent_pos.get(id, node.position)
-				if pos.distance_squared_to(world_pos) > r_sq:
+				var a: Variant = bucket[id]
+				if not is_instance_valid(a):
+					if stale_ids == null:
+						stale_ids = []
+					(stale_ids as Array).append(id)
 					continue
 				if role_filter >= 0:
-					var stats_obj: Variant = node.get("stats")
+					var stats_obj: Variant = (a as Node2D).get("stats")
 					if stats_obj == null or stats_obj.get("role") != role_filter:
 						continue
-				result.append(node)
-			for stale_id in stale_ids:
-				bucket.erase(stale_id)
-				_agent_cell.erase(stale_id)
-				_agent_pos.erase(stale_id)
-			if bucket.is_empty():
-				_cells.erase(cell)
+				result.append(a)
+			if stale_ids != null:
+				for stale_id: int in stale_ids as Array:
+					bucket.erase(stale_id)
+					_agent_cell.erase(stale_id)
+					_agent_pos.erase(stale_id)
+				if bucket.is_empty():
+					_cells.erase(cell)
 	return result
