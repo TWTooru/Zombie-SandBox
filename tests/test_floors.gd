@@ -47,6 +47,9 @@ func run(runner: Node) -> bool:
 	_test_floor_controls()
 	_test_floor_follow()
 	_test_upstairs_nameplate()
+	_test_picking_upstairs()
+	_test_powers_upstairs()
+	_test_clicks_where_there_is_nothing()
 
 	_town.free()
 	return true
@@ -963,6 +966,17 @@ func _place(sim: MainSimulation, index: int, building: BuildingZone, f: int, til
 	return agent
 
 
+## Sends the whole starting population out of the way, so only those a test places are about.
+func _clear_out(sim: MainSimulation) -> void:
+	for agent: Agent in sim.agents:
+		if agent.current_building != null:
+			(agent.current_building as BuildingZone).leave(agent)
+			agent.current_building = null
+		var away: Vector2 = sim.town_map.nav_grid.tile_to_world(Vector2i(90 + agent.stats.agent_id % 40, 47))
+		sim.town_map.put_agent(agent, away)
+		sim.spatial_grid.move(agent, away)
+
+
 func _key(sim: MainSimulation, keycode: Key) -> void:
 	var event := InputEventKey.new()
 	event.keycode = keycode
@@ -1099,4 +1113,136 @@ func _test_upstairs_nameplate() -> void:
 	_runner.assert_eq(sim.debug_overlay.upstairs_note("中央醫院"), "樓上 23 人・殭屍 4", "and the zombies among them")
 	sim.set_view_floor(1)
 	_runner.assert_eq(sim.debug_overlay.upstairs_note("中央醫院"), "", "looking upstairs there is no need to say")
+	_close_sim(sim)
+
+
+func _street(sim: MainSimulation, building: BuildingZone, tile: Vector2i) -> Vector2:
+	return sim.town_map.nav_grid.tile_to_world(building.tile_rect.position + tile)
+
+
+func _strike_at(sim: MainSimulation, power: int, pos: Vector2) -> void:
+	sim.god_toolbar.select(power)
+	sim.cast_at(pos)
+
+
+func _test_picking_upstairs() -> void:
+	var sim := _paused_sim()
+	var hospital: BuildingZone = _of(sim, "中央醫院")
+	_clear_out(sim)
+	var above: Agent = _place(sim, 0, hospital, 1, Vector2i(2, 2))
+	var below: Agent = _place(sim, 1, hospital, 0, Vector2i(2, 2))
+	var spot: Vector2 = _street(sim, hospital, Vector2i(2, 2))
+	sim.camera.set_zoom_level(2.0)
+	sim.step_frame(0.05)
+	_runner.assert_eq(sim.pick_agent_at_world_pos(spot), below, "floor 1: a click picks the one on the ground")
+	sim.set_view_floor(1)
+	_runner.assert_eq(sim.pick_agent_at_world_pos(spot), above, "floor 2: the same click picks the one upstairs, not the one under them")
+	sim.observe_at(spot)
+	_runner.assert_true(sim.inspector_and_log.get_inspector_title().contains(above.stats.display_name), "and their card opens")
+	_runner.assert_true(sim.inspector_and_log._inspector_details.text.contains("2 樓"), "which says they are on the second floor")
+	sim.observe_at(_street(sim, hospital, Vector2i(8, 6)))
+	_runner.assert_eq(sim.inspector_and_log.get_inspector_title(), "中央醫院", "a click on empty floor shows the building")
+	_runner.assert_true(sim.inspector_and_log._inspector_details.text.contains("1 樓 1 人・2 樓 1 人・3 樓 0 人"), "with how many are on each floor: " + sim.inspector_and_log._inspector_details.text)
+
+	sim.god_toolbar.select(GodPowers.Power.INFECT)
+	var target: Dictionary = sim.cursor_target(spot)
+	_runner.assert_eq(target["agent"], above, "the cursor marks the one upstairs")
+	_runner.assert_eq(target["pos"], above.street_pos(), "where they are drawn")
+
+	# Nobody upstairs near here, so whoever stands under the floor being shown cannot be clicked.
+	var hidden: Agent = _place(sim, 2, hospital, 0, Vector2i(1, 8))
+	sim.step_frame(0.05)
+	_runner.assert_eq(sim.pick_agent_at_world_pos(_street(sim, hospital, Vector2i(1, 8))), null, "hidden under the floor: cannot be picked")
+	_runner.assert_eq(sim.pick_agent_at_world_pos(Vector2(hospital.world_rect.position.x - 6.0, hidden.position.y)), null, "not even from just outside the wall")
+	_close_sim(sim)
+
+
+func _test_powers_upstairs() -> void:
+	var sim := _paused_sim()
+	_clear_out(sim)
+	var hospital: BuildingZone = _of(sim, "中央醫院")
+	var above: Agent = _place(sim, 0, hospital, 1, Vector2i(2, 2))
+	var below: Agent = _place(sim, 1, hospital, 0, Vector2i(2, 2))
+	var spot: Vector2 = _street(sim, hospital, Vector2i(2, 2))
+	sim.set_view_floor(1)
+	sim.step_frame(0.05)
+	_strike_at(sim, GodPowers.Power.LIGHTNING, spot)
+	_runner.assert_true(above.stats.hp <= 0.0, "lightning on floor 2 kills the one upstairs")
+	_runner.assert_eq(below.stats.hp, below.stats.max_hp, "and spares the one under them")
+	_runner.assert_true(sim.inspector_and_log._log_text.text.contains("落雷擊中中央醫院"), "the log names the building")
+
+	var climber: Agent = _place(sim, 2, hospital, 1, Vector2i(6, 2))
+	climber.stats.role = AgentStats.Role.CIVILIAN
+	climber.stats.nerve = 0.9
+	_strike_at(sim, GodPowers.Power.WEAPON_DROP, _street(sim, hospital, Vector2i(7, 2)))
+	_runner.assert_eq(sim.supply_manager.drops.size(), 1, "a crate lands")
+	var crate: SupplyDrop = sim.supply_manager.drops[0]
+	_runner.assert_eq(crate.floor_index, 1, "on the second floor")
+	_runner.assert_eq(sim.supply_manager.nearest_useful(climber, 200.0), crate, "for those up there to fetch")
+	_runner.assert_eq(sim.supply_manager.nearest_useful(below, 200.0), null, "and not for those below")
+
+	var before: int = sim.agents.size()
+	_strike_at(sim, GodPowers.Power.SEND_SURVIVORS, _street(sim, hospital, Vector2i(8, 6)))
+	var arrivals: Array = sim.agents.slice(before)
+	_runner.assert_eq(arrivals.size(), GodPowers.SURVIVORS_PER_CAST, "survivors arrive")
+	_runner.assert_true(arrivals.all(func(a: Agent) -> bool: return a.floor_index == 1 and hospital.contains(a.position)), "all on the second floor")
+	_runner.assert_true(arrivals.all(func(a: Agent) -> bool: return a.current_building == hospital), "and inside")
+
+	# Where there is no second floor, powers act on the street as they always did.
+	var house: BuildingZone = sim.town_map.get_buildings_by_type(BuildingZone.BuildingType.HOUSE)[0]
+	var indoors: Agent = _place(sim, 3, house, 0, Vector2i(2, 2))
+	var passer: Agent = sim.agents[4]
+	sim.town_map.put_agent(passer, sim.town_map.nav_grid.tile_to_world(Vector2i(90, 47)))
+	sim.spatial_grid.move(passer, passer.position)
+	_strike_at(sim, GodPowers.Power.LIGHTNING, indoors.position)
+	_runner.assert_true(indoors.stats.hp <= 0.0, "in a house: the same as from floor 1")
+	_strike_at(sim, GodPowers.Power.LIGHTNING, passer.position)
+	_runner.assert_true(passer.stats.hp <= 0.0, "in the street: the same as from floor 1")
+
+	_strike_at(sim, GodPowers.Power.BREAK_DOOR, hospital.door_world_pos)
+	_runner.assert_true(hospital.is_breached(), "the door can be broken while looking upstairs")
+	_strike_at(sim, GodPowers.Power.REPAIR_DOOR, hospital.door_world_pos)
+	_runner.assert_true(not hospital.is_breached(), "and repaired")
+	_close_sim(sim)
+
+
+## Review focus 5: the police station has no third floor, a pillar holds nobody, and off the map is nowhere.
+func _test_clicks_where_there_is_nothing() -> void:
+	var sim := _paused_sim()
+	_clear_out(sim)
+	var hospital: BuildingZone = _of(sim, "中央醫院")
+	var police: BuildingZone = _of(sim, "市區警局")
+	var constable: Agent = _place(sim, 0, police, 0, Vector2i(2, 2))
+	var third: Agent = _place(sim, 1, hospital, 2, Vector2i(2, 2))
+	var constable_upstairs: Agent = _place(sim, 2, police, 1, Vector2i(2, 2))
+	sim.camera.set_zoom_level(2.0)
+	sim.set_view_floor(2)
+	sim.step_frame(0.05)
+	_runner.assert_eq(sim.pick_agent_at_world_pos(_street(sim, police, Vector2i(2, 2))), constable, "no third floor at the police station: the click reaches the ground")
+	var pillar := Vector2i(-1, -1)
+	for y: int in range(1, hospital.tile_rect.size.y - 1):
+		for x: int in range(1, hospital.tile_rect.size.x - 1):
+			if pillar.x < 0 and sim.town_map.nav_grid.human_astar.is_point_solid(hospital.tile_rect.position + Vector2i(x, y)):
+				pillar = Vector2i(x, y)
+	_runner.assert_true(pillar.x >= 0, "the hospital has a pillar to click on")
+	sim.camera.set_zoom_level(3.2)
+	sim.observe_at(_street(sim, hospital, pillar))
+	_runner.assert_eq(sim.inspector_and_log.get_inspector_title(), "中央醫院", "a click on a pillar shows the building")
+	var casts: int = sim.god_powers.intervention_count
+	_strike_at(sim, GodPowers.Power.WEAPON_DROP, _street(sim, hospital, pillar))
+	_runner.assert_eq(sim.god_powers.intervention_count, casts, "a crate cannot land on a pillar")
+
+	# The raw place of the one upstairs is off the map as far as the player is concerned.
+	for nowhere: Vector2 in [third.position, constable_upstairs.position, Vector2(-40.0, -40.0)]:
+		_runner.assert_eq(sim.pick_agent_at_world_pos(nowhere), null, "off the map nobody is picked (%s)" % nowhere)
+		sim.observe_at(nowhere)
+		for power: int in [GodPowers.Power.LIGHTNING, GodPowers.Power.INFECT, GodPowers.Power.SOUND, GodPowers.Power.BREAK_DOOR]:
+			_strike_at(sim, power, nowhere)
+		sim.god_toolbar.select(GodPowers.Power.LIGHTNING)
+		_runner.assert_true(not sim.cursor_target(nowhere)["valid"], "the cursor says so")
+	_runner.assert_eq(sim.god_powers.intervention_count, casts, "and no power goes off")
+	_runner.assert_true(third.stats.hp == third.stats.max_hp and not third.stats.is_infected, "nobody is harmed")
+	_strike_at(sim, GodPowers.Power.LIGHTNING, _street(sim, police, Vector2i(2, 2)))
+	_runner.assert_true(constable.stats.hp <= 0.0, "at the police station the power acts on floor 1")
+	_runner.assert_eq(constable_upstairs.stats.hp, constable_upstairs.stats.max_hp, "not on the floor above it")
 	_close_sim(sim)

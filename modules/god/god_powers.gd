@@ -82,7 +82,8 @@ func resolve_target(power: int, world_pos: Vector2, pick_radius: float, cfg: Sim
 				target["pos"] = victim.position
 				target["valid"] = true
 		Power.REPAIR_DOOR, Power.BREAK_DOOR:
-			var building: BuildingZone = _nearest_door(world_pos, pick_radius, power == Power.REPAIR_DOOR)
+			# Doors are in the street plan, whichever floor is being looked at.
+			var building: BuildingZone = _nearest_door(_town.street_pos(world_pos), pick_radius, power == Power.REPAIR_DOOR)
 			if building != null:
 				target["building"] = building
 				target["pos"] = building.door_world_pos
@@ -112,7 +113,7 @@ func cast(
 	var pos: Vector2 = target["pos"]
 	var noise_mult: float = cfg.noise_multiplier if cfg != null else 1.0
 	var building: BuildingZone = target["building"]
-	var place: String = building.building_name if building != null else _town.nearest_place_name(pos)
+	var place: String = building.building_name if building != null else _town.nearest_place_name(_town.street_pos(pos))
 	var subject: String = place
 	var amounts := {"humans": 0, "zombies": 0, "arrivals": 0}
 
@@ -222,6 +223,8 @@ func _nearest_healthy_human(world_pos: Vector2, radius: float) -> Agent:
 		if agent == null or agent.stats == null or agent.stats.role == AgentStats.Role.ZOMBIE:
 			continue
 		if agent.stats.hp <= 0.0 or agent.stats.is_converting or agent.stats.is_infected:
+			continue
+		if not _town.is_seen(agent.floor_index, agent.position):
 			continue
 		var d_sq: float = agent.position.distance_squared_to(world_pos)
 		if d_sq < best_dist_sq:

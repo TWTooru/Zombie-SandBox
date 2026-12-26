@@ -49,7 +49,8 @@ func run(runner: Node) -> bool:
 
 	# Click selection via spatial grid
 	var any_agent: Agent = sim.agents[0]
-	var picked := sim.pick_agent_at_world_pos(any_agent.position)
+	sim.set_view_floor(any_agent.floor_index)  # they may be upstairs, and clicks act on what is drawn
+	var picked := sim.pick_agent_at_world_pos(any_agent.street_pos())
 	runner.assert_true(picked != null, "world click picks pixel agent")
 	runner.assert_eq(sim.pick_agent_at_world_pos(Vector2(-9999.0, -9999.0)), null, "empty click returns null")
 

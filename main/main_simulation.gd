@@ -6,6 +6,8 @@ extends Node2D
 const PICK_RADIUS_SCREEN_PX: float = 14.0
 const MIN_PICK_RADIUS_PX: float = 8.0
 const CHART_SAMPLE_INTERVAL_HOURS: int = 4
+## Stands for nowhere at all: where a click beyond the edge of the town lands.
+const OFF_MAP := Vector2(-100000.0, -100000.0)
 
 var town_map: TownMap = null
 var spatial_grid: SpatialGrid = null
@@ -122,7 +124,7 @@ func observe_at(world_pos: Vector2) -> void:
 	if agent != null:
 		return
 	for building: BuildingZone in town_map.buildings:
-		if building.contains(world_pos):
+		if building.world_rect.has_point(world_pos):
 			inspector_and_log.inspect_building(building)
 			return
 
@@ -133,11 +135,28 @@ func cast_at(world_pos: Vector2) -> void:
 	if power == GodPowers.Power.OBSERVE:
 		return
 	var time_text: String = clock.get_formatted_time()
-	var result: Dictionary = god_powers.cast(power, world_pos, get_pick_radius(), _get_sim_config(), time_text, _rng)
+	var result: Dictionary = god_powers.cast(power, spot_in_view(world_pos), get_pick_radius(), _get_sim_config(), time_text, _rng)
 	_remove_dead(ai_scheduler.collect_dead(spatial_grid))
 	if not String(result["text"]).is_empty():
 		inspector_and_log.upsert_log(result["log_key"], "[%s] %s" % [time_text, result["text"]])
 	_update_hud(get_population_counts(), DayNightCycle.is_night_hour(clock.current_hour))
+
+
+## Where a click at world_pos lands on the floor being looked at: upstairs where that floor is there,
+## otherwise in the street, and nowhere at all off the edge of the town.
+func spot_in_view(world_pos: Vector2) -> Vector2:
+	var town_size := Vector2(TownMap.MAP_WIDTH_TILES * TownMap.TILE_SIZE, TownMap.STREET_HEIGHT_PX)
+	if not Rect2(Vector2.ZERO, town_size).has_point(world_pos):
+		return OFF_MAP
+	return town_map.place_at(world_pos, view_floor)
+
+
+## What the selected power would act on at world_pos, placed where it is drawn.
+func cursor_target(world_pos: Vector2) -> Dictionary:
+	var spot: Vector2 = spot_in_view(world_pos)
+	var target: Dictionary = god_powers.resolve_target(god_toolbar.selected, spot, get_pick_radius(), _get_sim_config())
+	target["pos"] = world_pos if spot == OFF_MAP else town_map.street_pos(target["pos"])
+	return target
 
 
 ## World-space click tolerance: a fixed size on screen, never tighter than half a sprite.
@@ -151,7 +170,7 @@ func _update_god_cursor() -> void:
 	if power == GodPowers.Power.OBSERVE or vp == null or vp.gui_get_hovered_control() != null:
 		god_cursor.hide_target()
 		return
-	god_cursor.show_target(power, god_powers.resolve_target(power, get_global_mouse_position(), get_pick_radius(), _get_sim_config()))
+	god_cursor.show_target(power, cursor_target(get_global_mouse_position()))
 
 
 func _mark_input_handled() -> void:
@@ -326,6 +345,7 @@ func _build_subtree() -> void:
 	inspector_and_log.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	right_sidebar.add_child(inspector_and_log)
 	inspector_and_log.life = town_life
+	inspector_and_log.agents = agents
 
 	god_toolbar = GodToolbar.new()
 	god_toolbar.name = "GodToolbar"
@@ -567,7 +587,8 @@ func pick_agent_at_world_pos(world_pos: Vector2) -> Agent:
 	if spatial_grid == null:
 		return null
 	var radius: float = get_pick_radius()
-	var candidates: Array[Node2D] = spatial_grid.query_radius(world_pos, radius, -1)
+	var spot: Vector2 = spot_in_view(world_pos)
+	var candidates: Array[Node2D] = spatial_grid.query_radius(spot, radius, -1)
 	var best: Agent = null
 	var best_dist_sq: float = radius * radius
 	for node: Node2D in candidates:
@@ -576,7 +597,9 @@ func pick_agent_at_world_pos(world_pos: Vector2) -> Agent:
 		var a := node as Agent
 		if a.stats == null or (a.stats.hp <= 0.0 and not a.stats.is_converting):
 			continue
-		var d_sq: float = a.position.distance_squared_to(world_pos)
+		if not town_map.is_seen(a.floor_index, a.position):
+			continue
+		var d_sq: float = a.position.distance_squared_to(spot)
 		if d_sq <= best_dist_sq:
 			best_dist_sq = d_sq
 			best = a
@@ -712,7 +735,7 @@ func _register_indoor_spawn(agent: Agent, building_hint: BuildingZone) -> void:
 			if b != null and b.contains(agent.position):
 				building = b
 				break
-	if building != null and building.contains(agent.position) and building.enter(agent):
+	if building != null and building.contains(agent.position) and building.enter(agent, agent.floor_index > 0):
 		agent.current_building = building
 		agent.stats.state_name = &"SHELTERED"
 

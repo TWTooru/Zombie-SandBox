@@ -75,6 +75,8 @@ const GRIEVANCE_LABELS: Dictionary = {
 }
 
 var life: TownLife = null
+## Everyone on the field, for counting who is on which floor.
+var agents: Array[Agent] = []
 
 var _inspector_header: Label = null
 var _inspected_building: BuildingZone = null
@@ -223,7 +225,8 @@ func refresh_inspected_agent() -> void:
 
 	var lines := PackedStringArray()
 	lines.append(_format_role(stats) + ("｜%s的頭目" % Reasons.spaced(agent.home.building_name) if leads else ""))
-	lines.append("正在：" + _format_action(agent, stats))
+	var upstairs: String = "（%d 樓）" % (agent.floor_index + 1) if agent != null and agent.floor_index > 0 else ""
+	lines.append("正在：" + _format_action(agent, stats) + upstairs)
 	if is_human and agent != null and agent.task >= 0 and not agent.reasons.is_empty() and not stats.state_name in UNMOTIVATED_STATES:
 		lines.append("為什麼：" + "、".join(agent.reasons))
 	var health: String = "生命 %.0f / %.0f" % [stats.hp, stats.max_hp]
@@ -322,6 +325,8 @@ func _show_building() -> void:
 			lines.append("沒有頭目")
 	lines.append("住戶 %d / %d（在家 %d）" % [residents, building.max_occupants, at_home])
 	lines.append(pantry)
+	if building.floor_count > 1:
+		lines.append(_floor_counts(building))
 	lines.append("大門 %.0f / %.0f" % [building.door_hp, building.max_door_hp])
 	if household.leader != null:
 		lines.append("對頭目不滿 %d / %d 人" % [_unhappy(household), residents - 1])
@@ -333,6 +338,22 @@ func _show_building() -> void:
 	if not feelings.is_empty():
 		lines.append("｜".join(feelings))
 	_inspector_details.text = "\n".join(lines)
+
+
+## How many living people are on each floor, residents or not.
+func _floor_counts(building: BuildingZone) -> String:
+	var counts := PackedInt32Array()
+	counts.resize(building.floor_count)
+	for agent: Agent in agents:
+		if not is_instance_valid(agent) or agent.stats.role == AgentStats.Role.ZOMBIE or agent.stats.hp <= 0.0:
+			continue
+		var f: int = building.floor_at(agent.position)
+		if f >= 0:
+			counts[f] += 1
+	var parts := PackedStringArray()
+	for f: int in range(counts.size()):
+		parts.append("%d 樓 %d 人" % [f + 1, counts[f]])
+	return "・".join(parts)
 
 
 ## Residents fed up enough to back somebody against the leader.

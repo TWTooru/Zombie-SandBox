@@ -206,18 +206,21 @@ func show_floor(floor_index: int) -> void:
 		floor_layers[i].modulate = rest if i == 0 else Color.WHITE
 
 
-## Shows, dims, or hides something standing at `pos` on floor `floor_index`, given the floor looked at.
-func apply_view(item: CanvasItem, floor_index: int, pos: Vector2) -> void:
+## Whether something at `pos` on floor `floor_index` is on screen: the floor looked at, and the ground
+## wherever that floor does not lie over it.
+func is_seen(floor_index: int, pos: Vector2) -> bool:
 	if floor_index == view_floor:
-		item.visible = true
-		item.modulate = Color.WHITE
-	elif floor_index > 0:
-		item.visible = false
-	else:
-		# The ground is hidden only where the floor being shown lies over it.
-		var over: BuildingZone = tall_building_at(pos)
-		item.visible = over == null or over.floor_count <= view_floor
-		item.modulate = DIMMED
+		return true
+	if floor_index > 0:
+		return false
+	var over: BuildingZone = tall_building_at(pos)
+	return over == null or over.floor_count <= view_floor
+
+
+## Shows, dims, or hides something accordingly.
+func apply_view(item: CanvasItem, floor_index: int, pos: Vector2) -> void:
+	item.visible = is_seen(floor_index, pos)
+	item.modulate = Color.WHITE if floor_index == view_floor else DIMMED
 
 
 ## The building with upper floors standing at this street spot, or null.
