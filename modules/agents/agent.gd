@@ -9,6 +9,8 @@ var stats: AgentStats = AgentStats.new()
 var visual: AgentVisual = null
 var path: PackedVector2Array = PackedVector2Array()
 var path_index: int = 0
+## Seconds left of standing there in shock.
+var frozen_for: float = 0.0
 var current_building: RefCounted = null
 var target_building: BuildingZone = null
 var target_drop: SupplyDrop = null
@@ -67,6 +69,7 @@ func setup(id: int, initial_role: int, rng: RandomNumberGenerator) -> void:
 	stats.roll_from_rng(id, initial_role, rng)
 	path = PackedVector2Array()
 	path_index = 0
+	frozen_for = 0.0
 	current_building = null
 	target_building = null
 	target_drop = null

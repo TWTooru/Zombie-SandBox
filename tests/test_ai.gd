@@ -217,6 +217,7 @@ func run(runner: Node) -> bool:
 			b.door_hp = 0.0
 	var solo_civ := Agent.new()
 	solo_civ.setup(16, AgentStats.Role.CIVILIAN, rng)
+	solo_civ.stats.nerve = 0.9  # the timid would freeze first
 	compromised_house.enter(solo_civ)
 	solo_civ.current_building = compromised_house
 	solo_civ.stats.state_name = &"SHELTERED"

@@ -9,7 +9,11 @@ const GROUP_COHESION_RADIUS_PX: float = 120.0
 const FLEE_FALLBACK_DISTANCE_PX: float = 96.0
 const FIRE_COOLDOWN_SEC: float = 1.1
 const BULLET_DAMAGE: float = 26.0
-const PANIC_NERVE_THRESHOLD: float = 0.45
+## Some two in five lose their heads at the sight of a zombie; the rest keep thinking.
+const PANIC_NERVE_THRESHOLD: float = 0.5
+## How long the timid stand frozen when a zombie first scares them: from just under the threshold to the most timid.
+const FREEZE_MIN_SEC: float = 1.0
+const FREEZE_MAX_SEC: float = 4.0
 const GROUP_TRUST_THRESHOLD: float = 0.6
 const FETCH_RADIUS_PX: float = 240.0
 const PICKUP_RADIUS_PX: float = 16.0
@@ -17,6 +21,19 @@ const PICKUP_RADIUS_PX: float = 16.0
 const ROUTE_BERTH_PX: float = 32.0
 ## Shelters tried, nearest first, before giving up on getting indoors.
 const ROUTE_TRIES: int = 3
+## Someone fleeing hears a zombie this close even through a wall or a door.
+const HEARD_THROUGH_WALLS_PX: float = 48.0
+## With no safe way out, routes are played out this far ahead, with every zombie giving chase.
+const CHASE_SEC: float = 4.0
+const CHASE_STEP_SEC: float = 0.25
+## When every way ends in being caught, a first step that keeps this much distance counts too.
+const BACK_OFF_PX: float = 40.0
+const BACK_OFF_WEIGHT: float = 0.1
+## What getting outdoors is worth, in pixels of distance kept.
+const LEAVING_BONUS_PX: float = 40.0
+## Even in a panic nobody sets off within about 70 degrees of a zombie this close.
+const BOLT_AVOID_DOT: float = 0.3
+const BOLT_AVOID_PX: float = 60.0
 
 
 ## Evaluates and updates the survivor's AI state, combat actions, and target path.
@@ -372,12 +389,27 @@ static func _flee_to_shelter(
 ) -> void:
 	var prev_state: StringName = agent.stats.state_name
 	agent.stats.state_name = &"FLEE_TO_SHELTER"
-	if prev_state != &"FLEE_TO_SHELTER" and agent.stats.nerve < PANIC_NERVE_THRESHOLD and sound != null:
-		sound.emit_noise(agent.position, &"scream", noise_mult)
+	var panics: bool = is_panicky(agent)
+	if prev_state != &"FLEE_TO_SHELTER" and panics:
+		agent.frozen_for = lerpf(FREEZE_MAX_SEC, FREEZE_MIN_SEC, inverse_lerp(0.2, PANIC_NERVE_THRESHOLD, agent.stats.nerve))
+		if sound != null:
+			sound.emit_noise(agent.position, &"scream", noise_mult)
+	if agent.frozen_for > 0.0:
+		agent.target_building = null
+		agent.path = PackedVector2Array()
+		agent.path_index = 0
+		return
 
 	if town == null:
 		agent.target_building = null
 		return
+
+	# Only a cool head listens for what is behind the wall.
+	if not panics:
+		threats = threats.duplicate()
+		for z: Agent in visible_zombies:
+			if not z in threats and agent.position.distance_to(z.position) <= HEARD_THROUGH_WALLS_PX:
+				threats.append(z)
 
 	# Someone already past a door is safest staying in, whatever stands outside it.
 	var rejected: Array[BuildingZone] = []
@@ -386,7 +418,14 @@ static func _flee_to_shelter(
 			return false
 		return b.world_rect.has_point(agent.position) or is_door_reachable_first(agent, b, threats, is_night, zombie_speed_mult)
 
-	for _attempt: int in range(ROUTE_TRIES):
+	# Every way to another building starts at this door: when it is blocked there is no point looking for one.
+	var room: BuildingZone = _building_at(town, agent.position, excluded_building)
+	var trapped: bool = (
+		room != null
+		and (room == excluded_building or not room.can_enter() or _building_contains_zombie(room, visible_zombies))
+		and not is_route_safe(agent, _way_out(agent, town, room), 0, threats, is_night, zombie_speed_mult)
+	)
+	for _attempt: int in range(0 if trapped else ROUTE_TRIES):
 		var shelter: BuildingZone = _find_safe_shelter_from_zombies(agent.position, town, visible_zombies, excluded_building, door_filter)
 		if shelter == null:
 			break
@@ -486,20 +525,18 @@ static func _flee_outdoors_away_from_threat(
 		return
 
 	# If still inside any building (e.g. just-evacuated shelter), exit to the street outside its door first.
-	var inside_building: BuildingZone = null
-	if excluded_building != null and excluded_building.world_rect.has_point(agent.position):
-		inside_building = excluded_building
-	else:
-		for b: BuildingZone in town.buildings:
-			if b != null and b.world_rect.has_point(agent.position):
-				inside_building = b
-				break
-
+	var inside_building: BuildingZone = _building_at(town, agent.position, excluded_building)
 	if inside_building != null:
 		var exit_pos: Vector2 = town.nav_grid.tile_to_world(inside_building.get_outside_door_tile())
-		var exit_path: PackedVector2Array = town.nav_grid.find_world_path(agent.position, exit_pos, false)
-		if exit_path.is_empty():
-			exit_path = PackedVector2Array([inside_building.door_world_pos, exit_pos])
+		var exit_path: PackedVector2Array = _way_out(agent, town, inside_building)
+		if not is_route_safe(agent, exit_path, 0, threats, is_night, zombie_speed_mult):
+			var ways: Array[PackedVector2Array] = [exit_path]
+			var panics: bool = is_panicky(agent)
+			ways.append_array(_ways_by_corners(agent, town, inside_building, exit_pos, not panics))
+			if panics:
+				exit_path = _bolt(agent, ways, threats, rng)
+			else:
+				exit_path = _best_escape(agent, ways, threats, is_night, zombie_speed_mult, LEAVING_BONUS_PX)
 		agent.path = exit_path
 		agent.path_index = 0
 		return
@@ -524,7 +561,6 @@ static func _flee_outdoors_away_from_threat(
 			-base_dir,
 		]
 		var gap: float = agent.position.distance_to(nearest.position)
-		var fallback := PackedVector2Array()
 		for dir: Vector2 in candidate_dirs:
 			var dest: Vector2 = town.nav_grid.clamp_to_walkable(
 				agent.position + dir * FLEE_FALLBACK_DISTANCE_PX,
@@ -539,11 +575,11 @@ static func _flee_outdoors_away_from_threat(
 					agent.path = computed
 					agent.path_index = 0
 					return
-				if fallback.is_empty():
-					fallback = computed
-		# Cornered: run the best direction even though the way is not clear.
-		if not fallback.is_empty():
-			agent.path = fallback
+		# Cornered: no way is clear, so take whichever keeps the most distance from all of them.
+		var ways: Array[PackedVector2Array] = _ways_outdoors(agent, town, base_dir)
+		if not ways.is_empty():
+			agent.path = _bolt(agent, ways, threats, rng) if is_panicky(agent) \
+				else _best_escape(agent, ways, threats, is_night, zombie_speed_mult)
 			agent.path_index = 0
 			return
 
@@ -554,6 +590,168 @@ static func _flee_outdoors_away_from_threat(
 		if not open_path.is_empty():
 			agent.path = open_path
 			agent.path_index = 0
+
+
+## The building this spot is in, trying `likely` first; null outdoors.
+static func _building_at(town: TownMap, pos: Vector2, likely: BuildingZone) -> BuildingZone:
+	if likely != null and likely.world_rect.has_point(pos):
+		return likely
+	for b: BuildingZone in town.buildings:
+		if b != null and b.world_rect.has_point(pos):
+			return b
+	return null
+
+
+## From where they stand to the street outside the door.
+static func _way_out(agent: Agent, town: TownMap, building: BuildingZone) -> PackedVector2Array:
+	var exit_pos: Vector2 = town.nav_grid.tile_to_world(building.get_outside_door_tile())
+	var path: PackedVector2Array = town.nav_grid.find_world_path(agent.position, exit_pos, false)
+	return path if not path.is_empty() else PackedVector2Array([building.door_world_pos, exit_pos])
+
+
+## Ways to each corner of the room, and from there on out of the door unless they mean to cower there.
+static func _ways_by_corners(agent: Agent, town: TownMap, building: BuildingZone, exit_pos: Vector2, on_to_exit: bool) -> Array[PackedVector2Array]:
+	if building.room_spots.is_empty():
+		var room: Rect2 = building.world_rect.grow(-1.5 * TownMap.TILE_SIZE)
+		for corner: Vector2 in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1)]:
+			var spot: Vector2 = room.position + room.size * corner
+			building.room_spots.append(spot)
+			building.room_exits.append(town.nav_grid.find_world_path(spot, exit_pos, false))
+	var ways: Array[PackedVector2Array] = []
+	for i: int in range(building.room_spots.size()):
+		if building.room_spots[i].distance_to(agent.position) <= TownMap.TILE_SIZE:
+			continue
+		var way: PackedVector2Array = _direct_way(town, agent.position, building.room_spots[i])
+		if not way.is_empty():
+			if on_to_exit:
+				way.append_array(building.room_exits[i])
+			ways.append(way)
+	return ways
+
+
+## Straight there when nothing is in the way, since the path finder drifts towards roads; otherwise around it.
+static func _direct_way(town: TownMap, from: Vector2, to: Vector2) -> PackedVector2Array:
+	var steps: int = maxi(1, ceili(from.distance_to(to) / float(TownMap.TILE_SIZE)))
+	var line := PackedVector2Array()
+	for i: int in range(1, steps * 2 + 1):
+		var point: Vector2 = from.lerp(to, i / float(steps * 2))
+		if town.nav_grid.human_astar.is_point_solid(town.nav_grid.world_to_tile(point)):
+			return _escape_path(town, from, to)
+		if i % 2 == 0:
+			line.append(point)
+	return line
+
+
+## Routes in eight directions, long and short.
+static func _ways_outdoors(agent: Agent, town: TownMap, base_dir: Vector2) -> Array[PackedVector2Array]:
+	var ways: Array[PackedVector2Array] = []
+	for reach: float in [FLEE_FALLBACK_DISTANCE_PX, FLEE_FALLBACK_DISTANCE_PX * 0.5]:
+		for i: int in range(8):
+			var dest: Vector2 = town.nav_grid.clamp_to_walkable(agent.position + base_dir.rotated(i * PI * 0.25) * reach, agent.position, false)
+			if dest.distance_squared_to(agent.position) <= 4.0:
+				continue
+			var way: PackedVector2Array = _direct_way(town, agent.position, dest)
+			if not way.is_empty():
+				ways.append(way)
+	return ways
+
+
+## The timid lose their heads: they freeze, then bolt without weighing the ways out.
+static func is_panicky(agent: Agent) -> bool:
+	return agent.stats.nerve < PANIC_NERVE_THRESHOLD
+
+
+## Any way at all that does not start at a zombie close by, or failing that, at the nearest one.
+static func _bolt(agent: Agent, ways: Array[PackedVector2Array], threats: Array[Agent], rng: RandomNumberGenerator) -> PackedVector2Array:
+	var close: Array[Vector2] = []
+	var nearest := Vector2.INF
+	for z: Agent in threats:
+		var to_zombie: Vector2 = z.position - agent.position
+		if nearest == Vector2.INF or to_zombie.length_squared() < nearest.length_squared():
+			nearest = to_zombie
+		if to_zombie.length() <= BOLT_AVOID_PX:
+			close.append(to_zombie.normalized())
+	var open: Array[PackedVector2Array] = []
+	var fair: Array[PackedVector2Array] = []
+	for way: PackedVector2Array in ways:
+		var step := Vector2.ZERO
+		for point: Vector2 in way:
+			step = point - agent.position
+			# The first point can be the spot they are standing on.
+			if step.length() > 2.0:
+				break
+		step = step.normalized()
+		if nearest != Vector2.INF and step.dot(nearest.normalized()) > BOLT_AVOID_DOT:
+			continue
+		fair.append(way)
+		if close.all(func(direction: Vector2) -> bool: return step.dot(direction) <= BOLT_AVOID_DOT):
+			open.append(way)
+	var choices: Array[PackedVector2Array] = open if not open.is_empty() else (fair if not fair.is_empty() else ways)
+	return choices[rng.randi_range(0, choices.size() - 1) if rng != null else 0]
+
+
+## The route that keeps the zombies furthest off while they give chase; if none of them gets away,
+## the one on which they are caught last.
+static func _best_escape(
+	agent: Agent,
+	ways: Array[PackedVector2Array],
+	threats: Array[Agent],
+	is_night: bool,
+	zombie_speed_mult: float,
+	finish_bonus: float = 0.0
+) -> PackedVector2Array:
+	var spots := PackedVector2Array()
+	var strides := PackedFloat32Array()
+	for z: Agent in threats:
+		if _is_living_zombie(z):
+			spots.append(z.position)
+			strides.append(z.stats.get_move_speed(is_night, zombie_speed_mult) * CHASE_STEP_SEC)
+	var own_stride: float = agent.stats.get_move_speed(is_night, 1.0) * CHASE_STEP_SEC
+	var best := PackedVector2Array()
+	var best_score: float = -INF
+	for way: PackedVector2Array in ways:
+		var score: float = _play_out(agent.position, own_stride, way, spots.duplicate(), strides, finish_bonus)
+		if score > best_score:
+			best_score = score
+			best = way
+	return best
+
+
+## Runs one route against the chase. Escapes score the distance kept, captures below zero, the later the better.
+static func _play_out(
+	pos: Vector2,
+	own_stride: float,
+	way: PackedVector2Array,
+	chasers: PackedVector2Array,
+	strides: PackedFloat32Array,
+	finish_bonus: float
+) -> float:
+	var index: int = 0
+	var closest: float = INF
+	var gap: float = INF
+	var first_gap: float = 0.0
+	var steps: int = roundi(CHASE_SEC / CHASE_STEP_SEC)
+	for step: int in range(steps):
+		var left: float = own_stride
+		while index < way.size() and left > 0.0:
+			var dist: float = pos.distance_to(way[index])
+			pos = pos.move_toward(way[index], left)
+			left -= dist
+			if left >= 0.0:
+				index += 1
+		gap = INF
+		for j: int in range(chasers.size()):
+			chasers[j] = chasers[j].move_toward(pos, strides[j])
+			gap = minf(gap, chasers[j].distance_to(pos))
+		if step == 0:
+			first_gap = minf(gap, BACK_OFF_PX)
+		if gap <= ZombieFSM.BITE_RANGE_PX:
+			# Already within reach at the start: what counts is getting clear, not that first moment.
+			if step > 1:
+				return float(step - steps) - 1.0 - BACK_OFF_WEIGHT * (BACK_OFF_PX - first_gap)
+			continue
+		closest = minf(closest, gap)
+	return minf(closest, gap) + 0.25 * gap + (finish_bonus if index >= way.size() else 0.0)
 
 
 static func _pick_wander_path(

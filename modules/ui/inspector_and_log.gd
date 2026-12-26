@@ -359,6 +359,8 @@ func _names_of(feelings: Dictionary, floor_value: float) -> PackedStringArray:
 func _format_action(agent: Agent, stats: AgentStats) -> String:
 	if agent != null and agent.raid != null and stats.role != AgentStats.Role.ZOMBIE:
 		return _format_raid(agent, agent.raid as RaidBoard.Raid)
+	if agent != null and agent.frozen_for > 0.0 and stats.state_name == &"FLEE_TO_SHELTER":
+		return "嚇得動不了"
 	var state: String = STATE_LABELS.get(stats.state_name, String(stats.state_name))
 	if agent == null or not TASK_LABELS.has(agent.task) or stats.state_name in PRESSING_STATES:
 		return state

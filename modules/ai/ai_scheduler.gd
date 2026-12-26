@@ -5,6 +5,10 @@ extends RefCounted
 
 const BUCKET_COUNT: int = 6
 const DECISION_INTERVAL_SIM_SEC: float = 0.2
+## Someone running for their life with a cool head looks around this many times as often as everyone else.
+const FLEEING_LOOKS: int = 3
+## ...as long as a zombie is this close. One further off cannot reach them before their next ordinary turn.
+const FLEEING_ALERT_PX: float = 80.0
 const MAX_STEP_PX: float = 8.0
 const WAYPOINT_REACH_PX: float = 1.5
 const SEPARATION_RADIUS_PX: float = 10.0
@@ -90,6 +94,8 @@ func step_simulation(sim_seconds_delta: float, sim_hours_delta: float, ctx: Dict
 			continue
 		if agent.attack_cooldown > 0.0:
 			agent.attack_cooldown = maxf(0.0, agent.attack_cooldown - dt_sec)
+		if agent.frozen_for > 0.0:
+			agent.frozen_for = maxf(0.0, agent.frozen_for - dt_sec)
 
 		var converted: bool = agent.tick_conversion(dt_hours, active_mutation, long_term_scale)
 		if converted:
@@ -105,6 +111,8 @@ func step_simulation(sim_seconds_delta: float, sim_hours_delta: float, ctx: Dict
 	while _decision_accum + 1e-6 >= DECISION_INTERVAL_SIM_SEC:
 		_decision_accum = maxf(0.0, _decision_accum - DECISION_INTERVAL_SIM_SEC)
 		_process_bucket(_current_bucket, ctx)
+		for i: int in range(1, FLEEING_LOOKS):
+			_look_again((_current_bucket + i * BUCKET_COUNT / FLEEING_LOOKS) % BUCKET_COUNT, ctx)
 		_current_bucket = (_current_bucket + 1) % BUCKET_COUNT
 
 	# 3. Sub-stepped movement for living, non-converting agents
@@ -207,6 +215,34 @@ func _process_bucket(bucket_idx: int, ctx: Dictionary) -> void:
 			ZombieFSM.decide(agent, ctx)
 		else:
 			SurvivorFSM.decide(agent, ctx)
+
+
+## The extra turns of those in this bucket who are running for their lives.
+func _look_again(bucket_idx: int, ctx: Dictionary) -> void:
+	var running: Array[Agent] = []
+	for agent: Variant in _buckets[bucket_idx]:
+		if is_instance_valid(agent) and (agent as Agent).stats.state_name == &"FLEE_TO_SHELTER" \
+				and not SurvivorFSM.is_panicky(agent):
+			running.append(agent)
+	for agent: Agent in running:
+		if agent.stats.hp > 0.0 and not agent.stats.is_converting and _must_look_again(agent, ctx):
+			SurvivorFSM.decide(agent, ctx)
+
+
+## Someone fleeing with a zombie close by, whose way ahead is used up or no longer clear.
+func _must_look_again(agent: Agent, ctx: Dictionary) -> bool:
+	var grid: SpatialGrid = ctx.get("grid", null) as SpatialGrid
+	if grid == null:
+		return false
+	var near: Array[Agent] = []
+	near.assign(grid.query_radius(agent.position, FLEEING_ALERT_PX, AgentStats.Role.ZOMBIE))
+	if near.is_empty():
+		return false
+	if agent.path_index >= agent.path.size():
+		return true
+	var cfg: SimConfigNode = ctx.get("config", null) as SimConfigNode
+	return not SurvivorFSM.is_route_safe(agent, agent.path, agent.path_index, near, bool(ctx.get("is_night", false)), \
+		cfg.zombie_speed_multiplier if cfg != null else 1.0)
 
 
 func _move_agent_substepped(agent: Agent, total_dist: float, town: TownMap, grid: SpatialGrid) -> void:

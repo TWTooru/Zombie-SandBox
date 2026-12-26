@@ -26,6 +26,9 @@ var door_hp: float = 120.0
 var max_door_hp: float = 120.0
 var max_occupants: int = 10
 var occupants: Array[Node2D] = []
+## Corners of the room, and the way from each to the street; worked out when first needed.
+var room_spots := PackedVector2Array()
+var room_exits: Array[PackedVector2Array] = []
 
 
 ## Returns true once the building's door has been destroyed.
