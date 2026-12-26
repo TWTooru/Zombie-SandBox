@@ -139,7 +139,7 @@ static func _fetch(agent: Agent, life: TownLife, town: TownMap, day_float: float
 		home.incoming[agent.stats.agent_id] = agent.stats.carried_food
 
 	if not _at_door(agent, town, agent.home):
-		_walk_to(agent, town, _door_front(town, agent.home), &"HAUL")
+		_walk_to(agent, town, _door_front(town, agent.home), &"HAUL" if agent.stats.carried_food > 0 else &"GO_HOME")
 		return
 	life.store_food(home, agent)
 	life.share_news(agent)

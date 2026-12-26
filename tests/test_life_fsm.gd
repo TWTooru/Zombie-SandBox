@@ -263,6 +263,7 @@ func _test_bad_news() -> void:
 	var id: int = _market().building_id
 	var found := _run_hours(200.0, func() -> bool: return porter.known_empty.has(id))
 	_runner.assert_true(found, "empty-handed trip is remembered: found out")
+	_runner.assert_eq(porter.stats.state_name, &"GO_HOME", "empty-handed trip is not shown as hauling food")
 	_runner.assert_true(not household.known_empty.has(id), "news travels only with people: home does not know yet")
 	_runner.assert_true(not mate.known_empty.has(id), "news travels only with people: nor does the housemate")
 	var told := _run_hours(200.0, func() -> bool: return household.known_empty.has(id))
