@@ -7,6 +7,10 @@ const BITE_RANGE_PX: float = 16.0
 const DOOR_ATTACK_RANGE_PX: float = 24.0
 const ATTACK_COOLDOWN_SEC: float = 0.9
 const BITE_DAMAGE: float = 28.0
+## How long after losing sight of someone a zombie will still go up or down stairs after them.
+const PREY_MEMORY_SEC: float = 5.0
+## One new aim in ten, for a zombie inside a tall building, is the next floor.
+const WANDER_UPSTAIRS_CHANCE: float = 0.1
 
 
 ## Evaluates and updates the zombie's AI state, attacks, and navigation path.
@@ -46,6 +50,10 @@ static func decide(agent: Agent, ctx: Dictionary) -> void:
 				nearest_dist_sq = d_sq
 				nearest_human = h
 
+	if nearest_human != null:
+		agent.prey = nearest_human
+		agent.prey_lost = 0.0
+
 	# 1. Bite adjacent human within 16.0 px
 	if nearest_human != null and nearest_dist_sq <= BITE_RANGE_PX * BITE_RANGE_PX:
 		if _is_valid_living_human(nearest_human, agent):
@@ -63,6 +71,10 @@ static func decide(agent: Agent, ctx: Dictionary) -> void:
 	if nearest_human != null and _is_valid_living_human(nearest_human, agent):
 		agent.stats.state_name = &"CHASE_PREY"
 		_path_to(agent, nearest_human.position, town)
+		return
+
+	# 2b. Whoever just got away up or down the stairs
+	if _follow_prey(agent, town):
 		return
 
 	# 3. Attack adjacent unbroken door with occupants or blocked path
@@ -97,8 +109,42 @@ static func decide(agent: Agent, ctx: Dictionary) -> void:
 	if agent.path.is_empty() or agent.path_index >= agent.path.size():
 		if town != null:
 			var r: RandomNumberGenerator = rng if rng != null else RandomNumberGenerator.new()
-			var roam_pos: Vector2 = town.random_nearby_walkable_pos(agent.position, 512.0 if r.randf() < 0.85 else 1100.0, r)
-			_path_to_cached(agent, roam_pos, town, &"")
+			_path_to_cached(agent, _roam_aim(agent, town, r), town, &"")
+
+
+## Heads for the stairs when the one they were after is on another floor of the same building.
+static func _follow_prey(agent: Agent, town: TownMap) -> bool:
+	# (A freed one cannot even be put in a typed variable, so look before taking it.)
+	if town == null or not is_instance_valid(agent.prey) or agent.prey_lost >= PREY_MEMORY_SEC:
+		return false
+	var prey: Agent = agent.prey
+	if prey.floor_index == agent.floor_index or not _is_valid_living_human(prey, agent):
+		return false
+	for b: BuildingZone in town.buildings:
+		if b.floor_count > 1 and b.contains(agent.position) and b.contains(prey.position):
+			agent.stats.state_name = &"CHASE_PREY"
+			_path_to(agent, town.nav_grid.tile_to_world(b.stairs[prey.floor_index]), town)
+			return true
+	return false
+
+
+## Somewhere to shamble off to. Inside a tall building that is now and then the next floor, and upstairs
+## it is otherwise somewhere else on the same floor.
+static func _roam_aim(agent: Agent, town: TownMap, rng: RandomNumberGenerator) -> Vector2:
+	for b: BuildingZone in town.buildings:
+		if b.floor_count == 1 or not b.contains(agent.position):
+			continue
+		var floor_index: int = agent.floor_index
+		if rng.randf() < WANDER_UPSTAIRS_CHANCE:
+			var step: int = 1 if floor_index == 0 else -1
+			if floor_index > 0 and floor_index < b.floor_count - 1 and rng.randf() < 0.5:
+				step = 1
+			return town.nav_grid.tile_to_world(b.stairs[floor_index + step])
+		if floor_index > 0:
+			var tile: Vector2i = b.interior_tiles[rng.randi_range(0, b.interior_tiles.size() - 1)]
+			return town.place_at(town.nav_grid.tile_to_world(tile), floor_index)
+		break
+	return town.random_nearby_walkable_pos(agent.position, 512.0 if rng.randf() < 0.85 else 1100.0, rng)
 
 
 static func _is_valid_living_human(node: Node2D, self_agent: Agent) -> bool:
@@ -124,7 +170,7 @@ static func _find_adjacent_door_target(agent: Agent, town: TownMap) -> BuildingZ
 			return b
 		if b.world_rect.has_point(agent.position):
 			return b
-		if path_end != Vector2.INF and (b.world_rect.has_point(path_end) or path_end.distance_squared_to(b.door_world_pos) <= range_sq):
+		if path_end != Vector2.INF and (b.contains(path_end) or path_end.distance_squared_to(b.door_world_pos) <= range_sq):
 			return b
 	return null
 
@@ -179,6 +225,14 @@ static func _path_to_cached(agent: Agent, target_pos: Vector2, town: TownMap, st
 
 
 static func _fallback_door_path(from_pos: Vector2, target_pos: Vector2, town: TownMap) -> PackedVector2Array:
+	# Getting out of the building they are shut in comes before getting into another.
+	for b: BuildingZone in town.buildings:
+		if b.is_breached():
+			continue
+		if b.contains(from_pos) and not b.contains(target_pos):
+			var inside_door: Vector2 = b.get_inside_door_world_pos(TownMap.TILE_SIZE)
+			var p_in: PackedVector2Array = town.find_path(from_pos, inside_door, true)
+			return p_in if not p_in.is_empty() else PackedVector2Array([inside_door])
 	for b: BuildingZone in town.buildings:
 		if b.is_breached():
 			continue
@@ -186,8 +240,4 @@ static func _fallback_door_path(from_pos: Vector2, target_pos: Vector2, town: To
 			var outside_door: Vector2 = b.get_outside_door_world_pos(TownMap.TILE_SIZE)
 			var p_out: PackedVector2Array = town.find_path(from_pos, outside_door, true)
 			return p_out if not p_out.is_empty() else PackedVector2Array([outside_door])
-		if b.contains(from_pos) and not b.contains(target_pos):
-			var inside_door: Vector2 = b.get_inside_door_world_pos(TownMap.TILE_SIZE)
-			var p_in: PackedVector2Array = town.find_path(from_pos, inside_door, true)
-			return p_in if not p_in.is_empty() else PackedVector2Array([inside_door])
 	return PackedVector2Array()

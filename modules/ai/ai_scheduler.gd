@@ -96,6 +96,7 @@ func step_simulation(sim_seconds_delta: float, sim_hours_delta: float, ctx: Dict
 			continue
 		if agent.attack_cooldown > 0.0:
 			agent.attack_cooldown = maxf(0.0, agent.attack_cooldown - dt_sec)
+		agent.prey_lost += dt_sec
 		if agent.frozen_for > 0.0:
 			agent.frozen_for = maxf(0.0, agent.frozen_for - dt_sec)
 

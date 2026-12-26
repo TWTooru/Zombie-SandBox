@@ -30,6 +30,10 @@ func run(runner: Node) -> bool:
 	_test_floors_apart()
 	_test_sound_between_floors()
 	_test_climber_fates()
+	_test_zombies_follow()
+	_test_zombies_hear_upstairs()
+	_test_zombies_wander_upstairs()
+	_test_shut_in_zombies()
 
 	_town.free()
 	return true
@@ -408,3 +412,153 @@ func _test_climber_fates() -> void:
 			_run_for(ctx, 3.0)
 			_runner.assert_eq([agent.floor_index, agent.position], [0, spot], "and never arrives upstairs after someone %s" % fate)
 		_end(ctx)
+
+
+## A tile of the hospital's ground floor, counted from its top-left corner.
+func _hospital_spot(tile: Vector2i) -> Vector2:
+	return _centre(_named("中央醫院").tile_rect.position + tile)
+
+
+## A zombie inside the broken hospital that has just seen someone at the foot of the stairs.
+func _chaser(ctx: Dictionary) -> Array[Agent]:
+	var hospital: BuildingZone = _named("中央醫院")
+	_town.damage_building_door(hospital, hospital.door_hp)
+	var stair: Vector2 = _centre(hospital.stairs[0])
+	var prey: Agent = _add(ctx, AgentStats.Role.CIVILIAN, stair)
+	# The person is moved by hand in these tests.
+	ctx["sched"].unregister_agent(prey)
+	var toward: Vector2 = (hospital.world_rect.get_center() - stair).normalized()
+	var zombie: Agent = _add(ctx, AgentStats.Role.ZOMBIE, _town.nav_grid.tile_to_world(_town.nav_grid.world_to_tile(stair + toward * 56.0)))
+	ZombieFSM.decide(zombie, ctx)
+	_runner.assert_eq([zombie.stats.state_name, zombie.prey], [&"CHASE_PREY", prey], "the zombie goes after whoever it sees")
+	return [zombie, prey]
+
+
+func _move_to(ctx: Dictionary, agent: Agent, pos: Vector2) -> void:
+	_town.put_agent(agent, pos)
+	ctx["grid"].move(agent, pos)
+
+
+func _test_zombies_follow() -> void:
+	var hospital: BuildingZone = _named("中央醫院")
+	var ctx: Dictionary = _world()
+	var pair: Array[Agent] = _chaser(ctx)
+	var zombie: Agent = pair[0]
+	var prey: Agent = pair[1]
+	_move_to(ctx, prey, _centre(hospital.stairs[1]))
+	var seconds: float = 0.0
+	while zombie.floor_index != 1 and seconds < 10.0:
+		_run_for(ctx, 0.1)
+		seconds += 0.1
+	_runner.assert_eq(zombie.floor_index, 1, "a zombie follows its prey up the stairs within ten seconds")
+	_end(ctx)
+
+	ctx = _world()
+	pair = _chaser(ctx)
+	zombie = pair[0]
+	prey = pair[1]
+	_move_to(ctx, prey, _town.place_at(_hospital_spot(Vector2i(12, 9)), 1))
+	# Out of sight for good: the zombie only knows where they went.
+	ctx["grid"].remove(prey)
+	_run_for(ctx, 12.0)
+	_runner.assert_eq([zombie.floor_index, zombie.stats.state_name], [1, &"ROAM"], "up there with nobody in sight it just wanders")
+	_end(ctx)
+
+	ctx = _world()
+	pair = _chaser(ctx)
+	zombie = pair[0]
+	prey = pair[1]
+	ctx["grid"].remove(prey)
+	_move_to(ctx, prey, _hospital_spot(Vector2i(22, 14)))
+	ctx["grid"].remove(prey)
+	zombie.path = PackedVector2Array()
+	ZombieFSM.decide(zombie, ctx)
+	_runner.assert_eq(zombie.stats.state_name, &"ROAM", "prey that only left its sight is not tracked")
+
+	_move_to(ctx, prey, _town.place_at(_hospital_spot(Vector2i(12, 9)), 1))
+	ctx["grid"].remove(prey)
+	zombie.prey = prey
+	zombie.prey_lost = ZombieFSM.PREY_MEMORY_SEC + 0.1
+	zombie.path = PackedVector2Array()
+	ZombieFSM.decide(zombie, ctx)
+	_runner.assert_eq(zombie.stats.state_name, &"ROAM", "and after a while it forgets who went upstairs")
+	zombie.prey = prey
+	zombie.prey_lost = 1.0
+	prey.stats.role = AgentStats.Role.ZOMBIE
+	zombie.path = PackedVector2Array()
+	ZombieFSM.decide(zombie, ctx)
+	_runner.assert_eq(zombie.stats.state_name, &"ROAM", "nobody follows another zombie")
+	_end(ctx)
+	_town.repair_building_door(hospital)
+
+
+func _test_zombies_hear_upstairs() -> void:
+	var hospital: BuildingZone = _named("中央醫院")
+	var outside: Vector2 = hospital.get_outside_door_world_pos()
+	var shot: Vector2 = _town.place_at(_hospital_spot(Vector2i(12, 9)), 1)
+	for broken: bool in [true, false]:
+		if broken:
+			_town.damage_building_door(hospital, hospital.door_hp)
+		var ctx: Dictionary = _world()
+		var zombie: Agent = _add(ctx, AgentStats.Role.ZOMBIE, outside)
+		var hp: float = hospital.door_hp
+		var went_up: bool = false
+		for _i: int in range(20):
+			ctx["sound"].emit_noise(shot, &"gunshot")
+			_run_for(ctx, 1.0)
+			went_up = went_up or zombie.floor_index > 0
+		if broken:
+			_runner.assert_true(went_up, "a shot upstairs draws a zombie up through a broken door")
+		else:
+			_runner.assert_true(not went_up and hospital.door_hp < hp, "with the door shut it sets about the door first")
+		_end(ctx)
+		_town.repair_building_door(hospital)
+
+
+func _test_zombies_wander_upstairs() -> void:
+	var hospital: BuildingZone = _named("中央醫院")
+	var ctx: Dictionary = _world()
+	var zombie: Agent = _add(ctx, AgentStats.Role.ZOMBIE, _hospital_spot(Vector2i(12, 9)))
+	var up: int = 0
+	for _i: int in range(200):
+		zombie.path = PackedVector2Array()
+		zombie.path_index = 0
+		ZombieFSM.decide(zombie, ctx)
+		up += int(not zombie.path.is_empty() and _town.floor_of(zombie.path[zombie.path.size() - 1]) > 0)
+	_runner.assert_true(up >= 10 and up <= 30, "one new aim in ten indoors is up the stairs (got %d in 200)" % up)
+
+	_move_to(ctx, zombie, _town.place_at(_hospital_spot(Vector2i(12, 9)), 1))
+	var stayed: int = 0
+	for _i: int in range(200):
+		zombie.path = PackedVector2Array()
+		zombie.path_index = 0
+		ZombieFSM.decide(zombie, ctx)
+		var end: Vector2 = zombie.path[zombie.path.size() - 1] if not zombie.path.is_empty() else zombie.position
+		stayed += int(_town.floor_of(end) == 1 and hospital.contains(end))
+	_runner.assert_true(stayed >= 170 and stayed < 200, "upstairs it mostly wanders its own floor (got %d in 200)" % stayed)
+	_end(ctx)
+
+
+## Zombies upstairs behind a sound front door can come down, but only get out by breaking it.
+func _test_shut_in_zombies() -> void:
+	var hospital: BuildingZone = _named("中央醫院")
+	_town.repair_building_door(hospital)
+	var ctx: Dictionary = _world()
+	for i: int in range(3):
+		_add(ctx, AgentStats.Role.ZOMBIE, _town.place_at(_hospital_spot(Vector2i(10 + i, 9)), 1))
+	var noise: Vector2 = hospital.get_outside_door_world_pos() + Vector2(hospital.door_outward) * 64.0
+	var escaped: bool = false
+	var hit: bool = false
+	for _i: int in range(300):
+		if _i % 10 == 0:
+			ctx["sound"].emit_noise(noise, &"gunshot")
+		_run_for(ctx, 0.1)
+		if hospital.is_breached():
+			break
+		hit = hit or hospital.door_hp < hospital.max_door_hp
+		for zombie: Agent in ctx["agents"]:
+			escaped = escaped or not hospital.contains(zombie.position)
+	_runner.assert_true(hit, "shut-in zombies come downstairs and set about the front door")
+	_runner.assert_true(not escaped, "and none of them gets through it while it holds")
+	_end(ctx)
+	_town.repair_building_door(hospital)

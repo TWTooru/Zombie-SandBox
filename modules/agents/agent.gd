@@ -15,6 +15,9 @@ var floor_offset: Vector2 = Vector2.ZERO
 ## Seconds still to go on a flight of stairs, and where it comes out.
 var climb_left: float = 0.0
 var climb_to: Vector2 = Vector2.ZERO
+## Whom a zombie last saw, and how many seconds ago.
+var prey: Agent = null
+var prey_lost: float = 0.0
 ## Seconds left of standing there in shock.
 var frozen_for: float = 0.0
 var current_building: RefCounted = null
@@ -79,6 +82,8 @@ func setup(id: int, initial_role: int, rng: RandomNumberGenerator) -> void:
 	floor_offset = Vector2.ZERO
 	climb_left = 0.0
 	climb_to = Vector2.ZERO
+	prey = null
+	prey_lost = 0.0
 	frozen_for = 0.0
 	current_building = null
 	target_building = null
@@ -193,6 +198,7 @@ func tick_conversion(sim_hours_delta: float, spawn_mutation: int, long_term_scal
 	if stats.conversion_hours_left <= 0.0:
 		stats.role = AgentStats.Role.ZOMBIE
 		climb_left = 0.0
+		prey = null
 		stats.is_infected = false
 		stats.is_converting = false
 		stats.conversion_hours_left = 0.0
