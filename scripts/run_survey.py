@@ -70,14 +70,23 @@ def check_peace(runs: list[dict]) -> None:
 
 
 def check_outbreak(runs: list[dict], days: int) -> None:
+    """Upper-floor targets: spec 2026-12-27, section 10, items 11 to 13."""
     wiped = [r["extinct_day"] or days for r in runs]
     bites = sum(r["flee_bites"] for r in runs)
     toward = sum(r["flee_bites_toward"] for r in runs)
     share = toward / bites if bites else 0.0
-    print("\nOutbreak targets (3a spec, item 11):")
+    print("\nOutbreak targets (upper floors spec, items 11-13):")
     verdict(statistics.median(wiped) > 26, f"median day the town falls: {statistics.median(wiped)} (need > 26)")
     verdict(share < 0.15, f"bitten while running at the biter: {toward}/{bites} = {share:.0%} (need < 15%)")
-    print(f"  towns that fell: {sum(1 for r in runs if r['extinct_day'])}/{len(runs)}")
+    fallen = sum(1 for r in runs if r["extinct_day"])
+    verdict(fallen <= 6, f"towns that fell: {fallen}/{len(runs)} (need at most 6)")
+    lingering = sum(1 for r in runs if len(r["zombies"]) > 29 and r["zombies"][29] > 0)
+    verdict(lingering >= 8, f"zombies still about on day 30: {lingering}/{len(runs)} runs (need 8)")
+    fled = sum(r["fled_upstairs"] for r in runs)
+    for key, text in (("fled_upstairs_lived", "alive the next day"), ("fled_upstairs_died", "lost up there")):
+        count = sum(r[key] for r in runs)
+        share = count / fled if fled else 0.0
+        verdict(share >= 0.15, f"ran upstairs and {text}: {count}/{fled} = {share:.0%} (need 15%)")
 
 
 def main() -> None:

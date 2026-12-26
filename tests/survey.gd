@@ -11,6 +11,11 @@ var _first_starved: int = 0
 var _converted: int = 0
 var _flee_bites: int = 0
 var _flee_bites_toward: int = 0
+## Those who ran upstairs and whose next day is still being watched: agent -> when they went up.
+var _watched: Dictionary = {}
+var _fled_upstairs: int = 0
+var _fled_upstairs_lived: int = 0
+var _fled_upstairs_died: int = 0
 
 
 func _ready() -> void:
@@ -54,6 +59,7 @@ func _run() -> void:
 			if extinct_day == 0 and int(counts["humans"]) == 0 and int(counts["converting"]) == 0:
 				extinct_day = day
 		_sim.step_frame(STEP_SECONDS)
+		_watch_upstairs()
 
 	print("SURVEY " + JSON.stringify({
 		"seed": args["seed"],
@@ -66,6 +72,9 @@ func _run() -> void:
 		"converted": _converted,
 		"flee_bites": _flee_bites,
 		"flee_bites_toward": _flee_bites_toward,
+		"fled_upstairs": _fled_upstairs,
+		"fled_upstairs_lived": _fled_upstairs_lived,
+		"fled_upstairs_died": _fled_upstairs_died,
 		"raids_called": _sim.town_life.raid_board.started,
 		"raids": _sim.town_life.raid_board.confronted,
 		"raids_deadly": _sim.town_life.raid_board.deadly,
@@ -79,6 +88,32 @@ func _run() -> void:
 	get_tree().quit()
 
 
+## Counts everyone who takes the stairs up in flight, and who of them is still alive a day later.
+func _watch_upstairs() -> void:
+	var now: float = _sim.clock.get_day_float()
+	for agent: Agent in _sim.agents:
+		if not agent.is_climbing() or agent.stats.state_name != &"FLEE_TO_SHELTER" or _watched.has(agent):
+			continue
+		if _sim.town_map.floor_of(agent.climb_to) > agent.floor_index:
+			_watched[agent] = now
+			_fled_upstairs += 1
+	for key: Variant in _watched.keys():
+		if now - float(_watched[key]) < 1.0:
+			continue
+		if is_instance_valid(key) and (key as Agent).stats.hp > 0.0 and not (key as Agent).stats.is_infected \
+				and (key as Agent).stats.role != AgentStats.Role.ZOMBIE:
+			_fled_upstairs_lived += 1
+		_watched.erase(key)
+
+
+## Caught up there within the day: bitten or killed above the ground floor.
+func _lost_upstairs(agent: Agent) -> void:
+	if _watched.has(agent):
+		if agent.floor_index > 0:
+			_fled_upstairs_died += 1
+		_watched.erase(agent)
+
+
 func _outcomes(wanted: StringName) -> int:
 	var total: int = 0
 	for building: BuildingZone in _sim.town_map.buildings:
@@ -90,6 +125,7 @@ func _outcomes(wanted: StringName) -> int:
 func _on_died(agent: Node2D, cause: StringName) -> void:
 	if (agent as Agent).stats.role == AgentStats.Role.ZOMBIE:
 		return
+	_lost_upstairs(agent as Agent)
 	_deaths[cause] = int(_deaths.get(cause, 0)) + 1
 	if cause == &"starved" and _first_starved == 0:
 		_first_starved = _sim.clock.current_day
@@ -98,6 +134,8 @@ func _on_died(agent: Node2D, cause: StringName) -> void:
 ## Was the victim fleeing, and were they heading at whoever bit them?
 func _on_infected(node: Node2D) -> void:
 	var victim := node as Agent
+	if victim != null:
+		_lost_upstairs(victim)
 	if victim == null or victim.stats.state_name != &"FLEE_TO_SHELTER":
 		return
 	var biter: Node2D = null
