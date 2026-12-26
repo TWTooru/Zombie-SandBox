@@ -57,7 +57,7 @@ static func choose(
 					"damaged": LifeRules.DAMAGED_SCORE * (1.0 - house.door_hp / house.max_door_hp), "skill": LifeRules.DAMAGED_SKILL * agent.stats.skill})
 
 		if (wounded or agent.stats.hunger >= LifeRules.WEAK) and not pantry_empty:
-			_offer(book, Task.REST, _resting_place(agent, town, house),
+			_offer(book, Task.REST, _resting_place(agent, life, town, house),
 				{"wounded": LifeRules.REST_WOUNDED_SCORE} if wounded else {"weak": LifeRules.REST_WEAK_SCORE})
 
 	# Nothing left and nowhere to get more: a neighbour might spare some.
@@ -217,12 +217,13 @@ static func _menders(home: Household, agent: Agent) -> int:
 	return count
 
 
-## A hospital with a spare bed within a day's walk, else home.
-static func _resting_place(agent: Agent, town: TownMap, house: BuildingZone) -> BuildingZone:
-	if house.building_type == BuildingZone.BuildingType.HOSPITAL:
+## A hospital with a spare bed within a day's walk, else home. Guests are not fed, and nothing
+## heals on an empty stomach, so the hungry stay home.
+static func _resting_place(agent: Agent, life: TownLife, town: TownMap, house: BuildingZone) -> BuildingZone:
+	if house.building_type == BuildingZone.BuildingType.HOSPITAL or agent.stats.hunger >= LifeRules.HUNGRY:
 		return house
 	for hospital: BuildingZone in town.get_buildings_by_type(BuildingZone.BuildingType.HOSPITAL):
-		if not hospital.is_breached() and hospital.can_enter() \
+		if not hospital.is_breached() and hospital.can_enter() and not life.household_of(hospital).banned.has(agent.stats.agent_id) \
 				and trip_days(agent.position, hospital.door_world_pos, agent.stats) <= 1.0:
 			return hospital
 	return house

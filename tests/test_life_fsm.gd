@@ -29,6 +29,7 @@ func run(runner: Node) -> bool:
 	_test_moving_in()
 	_test_interruptions()
 	_test_crate_first()
+	_test_packing_to_move()
 
 	_end_scene()
 	_town.free()
@@ -129,6 +130,19 @@ func _books_balance() -> bool:
 
 
 ## A road spot with no building within 300px, for staging travellers.
+func _test_packing_to_move() -> void:
+	_new_scene(2.0 + 8.0 / 24.0)
+	var from: BuildingZone = _house(0)
+	var mover := _resident(from)
+	_resident(from)
+	_set_food(from, 100.0)
+	mover.stats.grievance = 100.0
+	_run_hours(1.4)
+	_runner.assert_eq(mover.task, LifePlanner.Task.MOVE, "a mover packs for the road: sets out")
+	_runner.assert_true(mover.stats.carried_food >= 0.5, "a mover packs for the road (%.1f)" % mover.stats.carried_food)
+	_runner.assert_true(mover.stats.carried_food <= 50.0 and _life.household_of(from).food < 100.0, "a mover packs for the road: no more than a share")
+
+
 func _lonely_road() -> Vector2:
 	for y in range(20, 170, 2):
 		for x in range(20, 180, 2):

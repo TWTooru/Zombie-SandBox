@@ -241,16 +241,26 @@ func _test_town_life(runner: Node, packed: PackedScene) -> void:
 		pending += household.incoming.size()
 		stored += household.food
 	runner.assert_eq(residents, int(sim.get_population_counts()["humans"]), "restart mid-journey is safe: residents")
+	runner.assert_true(_humans(sim).all(func(a: Agent) -> bool: return a.home_since_day == 0.0), "restart mid-journey is safe: the calendar starts again")
 	runner.assert_eq(pending, 0, "restart mid-journey is safe: nothing on the way")
 	runner.assert_true(absf(stored - sim.town_life.initial_food) < 0.01, "restart mid-journey is safe: fresh stores")
 	_advance_hours(sim, 48)
 	sim.free()
 
 	var stories: Array = []
-	for _run in range(2):
+	for run in range(2):
 		sim = _fresh_sim(runner, packed, 200)
+		# The second telling is a restart of a game already under way.
+		if run == 1:
+			_advance_hours(sim, 24 * 8)
+			sim.start_new_simulation()
 		_advance_hours(sim, 24 * 15)
-		stories.append([sim.get_population_counts()["humans"], sim.town_life.total_food(sim.agents), sim.dead_count])
+		var ties := 0
+		var since := 0.0
+		for a: Agent in _humans(sim):
+			ties += a.close_ids.size()
+			since += a.home_since_day
+		stories.append([sim.get_population_counts()["humans"], sim.town_life.total_food(sim.agents), sim.dead_count, ties, since])
 		sim.free()
 	runner.assert_eq(stories[0], stories[1], "same seed, same story")
 
@@ -716,10 +726,13 @@ func _test_why(runner: Node, packed: PackedScene) -> void:
 	boss.stats.is_infected = true
 	boss.stats.conversion_hours_left = 0.0
 	boss.reasons = PackedStringArray(["膽子大"])
+	boss.task = LifePlanner.Task.FETCH_FOOD
+	boss.task_target = farm
 	boss.tick_conversion(0.1, AgentStats.Mutation.NORMAL, 1.0)
 	sim.step_frame(0.0)
 	card = panel._inspector_details.text
 	runner.assert_true(not card.contains("為什麼") and not card.contains("家："), "card survives changes: turned\n%s" % card)
+	runner.assert_true(not card.contains("出門搬糧"), "card survives changes: a zombie runs no errands\n%s" % card)
 	_test_story_lines(runner, sim)
 	sim.free()
 

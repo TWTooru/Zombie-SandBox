@@ -82,6 +82,9 @@ static func _decide_survivor(agent: Agent, ctx: Dictionary) -> void:
 		if active_building != null and (z.current_building == active_building or active_building.world_rect.has_point(z.position)):
 			zombie_inside_shelter = true
 
+	# Someone trading blows neither reloads nor goes after a crate; only zombies break that off.
+	var fighting: bool = life != null and agent.raid != null and agent.stats.state_name == &"FIGHT"
+
 	var evacuated_building: BuildingZone = null
 	if active_building != null:
 		if zombie_inside_shelter:
@@ -94,7 +97,8 @@ static func _decide_survivor(agent: Agent, ctx: Dictionary) -> void:
 			active_building = null
 		else:
 			var reloading_in_armory: bool = (
-				active_building.can_replenish_ammo()
+				not fighting
+				and active_building.can_replenish_ammo()
 				and agent.stats.role == AgentStats.Role.ARMED
 				and not infinite_ammo
 				and agent.stats.ammo < agent.stats.max_ammo
@@ -136,7 +140,7 @@ static func _decide_survivor(agent: Agent, ctx: Dictionary) -> void:
 
 	var was_fetching: bool = agent.stats.state_name == &"FETCH_SUPPLY"
 	var asleep: bool = life != null and LifeFSM.is_bedtime(agent, life, int(ctx.get("hour", 12)))
-	if not (asleep and agent.current_building != null) and _fetch_supplies(agent, town, ctx.get("supplies", null) as SupplyManager):
+	if not fighting and not (asleep and agent.current_building != null) and _fetch_supplies(agent, town, ctx.get("supplies", null) as SupplyManager):
 		var inside := agent.current_building as BuildingZone
 		if inside != null:
 			inside.leave(agent)

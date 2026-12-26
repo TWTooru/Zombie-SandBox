@@ -29,6 +29,9 @@ func run(runner: Node) -> bool:
 	_test_battle()
 	_test_interrupted()
 	_test_gunshots()
+	_test_late_captain()
+	_test_how_fights_end()
+	_test_no_bed_in_the_target()
 
 	_end_scene()
 	_town.free()
@@ -388,3 +391,145 @@ func _test_gunshots() -> void:
 	for a: Agent in raid.party:
 		ammo_after += a.stats.ammo
 	_runner.assert_true(not shots.is_empty() and ammo_after < ammo_before, "gunshots carry: a shot uses a bullet")
+
+
+func _rally(raid: RaidBoard.Raid) -> Vector2:
+	return _town.nav_grid.tile_to_world(raid.target.get_outside_door_tile())
+
+
+func _place(agent: Agent, pos: Vector2) -> void:
+	agent.position = pos
+	_grid.move(agent, pos)
+	agent.path = PackedVector2Array()
+	agent.path_index = 0
+
+
+## Everyone but `missing` is put at the other door, and the wait runs out.
+func _meet(raid: RaidBoard.Raid, missing: Agent = null) -> void:
+	for member: Agent in raid.party:
+		_place(member, _rally(raid) + (Vector2(1500.0, 0.0) if member == missing else Vector2.ZERO))
+	_life.raid_board.tick(_day, _rng)
+	if raid.phase == RaidBoard.Phase.WAITING:
+		_day += (SocialRules.RALLY_WAIT_HOURS + 1.0) / 24.0
+		_life.now = _day
+		_life.raid_board.tick(_day, _rng)
+
+
+## The log lines that name both sides of a raid.
+func _results(lines: Array[String], raid_home: BuildingZone, raid_target: BuildingZone) -> Array:
+	return lines.filter(func(text: String) -> bool:
+		return text.contains(raid_home.building_name) and text.contains(raid_target.building_name))
+
+
+func _listen() -> Array[String]:
+	var lines: Array[String] = []
+	_life.logged.connect(func(_key: String, text: String) -> void: lines.append(text))
+	return lines
+
+
+func _nobody_fighting() -> bool:
+	return _agents.all(func(a: Agent) -> bool: return a.stats.state_name != &"FIGHT")
+
+
+func _test_late_captain() -> void:
+	_setup(6, 3, 60.0)
+	_other.leader.stats.nerve = 0.9
+	var raid: RaidBoard.Raid = _start_raid()
+	var captain: Agent = raid.captain
+	_meet(raid, captain)
+	_runner.assert_eq(raid.phase, RaidBoard.Phase.FIGHTING, "late captain: the others still fight")
+	_runner.assert_true(raid.captain != captain and raid.captain in raid.party, "late captain: someone at the door takes charge")
+	_runner.assert_true(_run_hours(80.0, _over), "late captain: the raid ends")
+	_runner.assert_true(_nobody_fighting(), "late captain: nobody is left squaring off")
+	_runner.assert_true(_books_balance(), "late captain: books balance")
+
+
+func _test_how_fights_end() -> void:
+	_setup(6, 3, 60.0)
+	_other.leader.stats.nerve = 0.9
+	var lines: Array[String] = _listen()
+	var raid: RaidBoard.Raid = _start_raid()
+	_meet(raid)
+	var captain: Agent = raid.captain
+	captain.smite()
+	_run_hours(0.4)
+	_runner.assert_true(raid.captain != captain and raid.phase == RaidBoard.Phase.FIGHTING, "captain falls mid-fight: another takes over")
+	_run_hours(80.0, _over)
+	_runner.assert_eq(_results(lines, _home.building, _other.building).size(), 1, "captain falls mid-fight: one result line %s" % str(lines))
+
+	_setup(8, 3, 60.0)
+	_other.leader.stats.nerve = 0.9
+	for resident: Agent in _other.residents:
+		resident.stats.hp = 45.0
+		resident.stats.fitness = 0.2
+	lines = _listen()
+	raid = _start_raid()
+	_life.initial_food -= _other.food
+	_other.food = 0.0
+	_meet(raid)
+	_run_hours(80.0, _over)
+	_runner.assert_eq(_results(lines, _home.building, _other.building).size(), 1, "fight over a bare pantry: one result line %s" % str(lines))
+	var grudge: float = _other.grudges.get(_home.building.building_id, 0.0)
+	_runner.assert_true(grudge >= 28.0, "fight over a bare pantry: they remember (%.1f)" % grudge)
+
+	_setup(6, 3, 60.0)
+	_other.leader.stats.nerve = 0.9
+	lines = _listen()
+	raid = _start_raid()
+	_meet(raid)
+	var zombie := _spawn(_other.building.get_outside_door_world_pos() + Vector2(0.0, 40.0), AgentStats.Role.ZOMBIE)
+	_sched.unregister_agent(zombie)  # it stands still
+	_run_hours(3.0, _nobody_fighting)
+	_runner.assert_eq(_results(lines, _home.building, _other.building).size(), 1, "zombies break up a fight: the log says so %s" % str(lines))
+
+	_test_armed_indoors()
+	_test_crate_by_a_fight()
+
+
+## Defenders inside an armoury do not stop to reload in the middle of a fight.
+func _test_armed_indoors() -> void:
+	_new_scene()
+	var armoury: BuildingZone = _town.get_buildings_by_type(BuildingZone.BuildingType.ARMORY)[0]
+	_home = _band(_near(armoury), 6, 0.3, 6.0)
+	_other = _band(armoury, 3, 0.7, 60.0, AgentStats.Role.ARMED)
+	_other.leader.stats.nerve = 0.9
+	for resident: Agent in _other.residents:
+		resident.stats.ammo = resident.stats.max_ammo - 1
+		_place(resident, armoury.world_rect.get_center())
+		armoury.enter(resident)
+		resident.current_building = armoury
+	var raid: RaidBoard.Raid = _life.raid_board.muster(_home, armoury, _day)
+	_skip_meals()
+	_calm(_home)
+	_meet(raid)
+	_runner.assert_eq(raid.phase, RaidBoard.Phase.FIGHTING, "fight at an armoury: it starts")
+	_run_hours(0.4)
+	_runner.assert_true(_other.residents.all(func(a: Agent) -> bool: return a.stats.state_name == &"FIGHT") and raid.phase == RaidBoard.Phase.FIGHTING,
+		"fight at an armoury: defenders keep fighting (%s)" % str(_other.residents.map(func(a: Agent) -> StringName: return a.stats.state_name)))
+
+
+## A crate within reach does not pull anyone out of a fight.
+func _test_crate_by_a_fight() -> void:
+	_setup(6, 3, 60.0)
+	_other.leader.stats.nerve = 0.9
+	var raid: RaidBoard.Raid = _start_raid()
+	_meet(raid)
+	_supplies.add_drop(SupplyDrop.Kind.WEAPON, _rally(raid) + Vector2(60.0, 0.0))
+	_run_hours(0.4)
+	_runner.assert_true(raid.phase == RaidBoard.Phase.FIGHTING and raid.party.all(func(a: Agent) -> bool: return a.stats.state_name == &"FIGHT"),
+		"crate by a fight: nobody wanders off")
+
+
+func _test_no_bed_in_the_target() -> void:
+	_setup(5, 3, 60.0)
+	var raid: RaidBoard.Raid = _start_raid()
+	var captain: Agent = raid.captain
+	var late: Agent = raid.party[1]
+	_day = floor(_day) + 22.0 / 24.0
+	raid.called = _day
+	_place(captain, _rally(raid))
+	_place(late, _rally(raid) + Vector2(SocialRules.RALLY_PX + 4.0, 0.0))
+	_run_hours(2.0)
+	_runner.assert_true(captain.current_building == null and captain.position.distance_to(_rally(raid)) <= SocialRules.RALLY_PX,
+		"night at the door: the raiders wait outside (%s)" % captain.stats.state_name)
+	_runner.assert_true(late.lodging != raid.target and late.current_building != raid.target, "night on the way: no bed in the house to be robbed")

@@ -596,6 +596,17 @@ func _test_exile() -> void:
 		household.residents[i].position += Vector2(1000.0, 0.0)
 	_runner.assert_true(Leadership.try_exile_for_food(household, _life, _day) == null, "only those at home are exiled: nobody to throw out")
 
+	_new_scene()
+	var door: BuildingZone = _house(0)
+	var family: Household = _household(door, 4, 0.2, 4.0)
+	var evicted: Agent = family.residents[3]
+	evicted.position = door.world_rect.get_center()
+	door.enter(evicted)
+	evicted.current_building = door
+	Leadership.exile(family, evicted, _life)
+	_runner.assert_true(evicted.current_building == null and not evicted in door.occupants, "thrown out: out of the house at once")
+	_runner.assert_true(not LifeFSM._can_lodge(evicted, _life, door), "thrown out: no bed there afterwards")
+
 
 func _test_friends() -> void:
 	var house: BuildingZone = _house(0)

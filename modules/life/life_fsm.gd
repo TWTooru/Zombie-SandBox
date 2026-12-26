@@ -37,6 +37,11 @@ static func act(agent: Agent, ctx: Dictionary) -> void:
 		_consider_theft(agent, life, town, day_float, rng, danger)
 
 	if is_bedtime(agent, life, hour) and agent.task != LifePlanner.Task.STEAL:
+		# A raiding party sleeps by the door it is waiting at.
+		if _waiting_to_raid(agent, town):
+			agent.lodging = null
+			_stop(agent, &"CAMP")
+			return
 		_bed_down(agent, life, town, day_float)
 		return
 	agent.lodging = null
@@ -92,20 +97,23 @@ static func _decide(agent: Agent, life: TownLife, town: TownMap, day_float: floa
 	agent.decided_day = int(floor(day_float))
 	if agent.task == LifePlanner.Task.FETCH_FOOD or agent.task == LifePlanner.Task.ASK_HELP:
 		_pack_for_the_trip(agent, life)
-	elif agent.task == LifePlanner.Task.REST and agent.task_target != agent.home:
+	elif agent.task == LifePlanner.Task.MOVE or (agent.task == LifePlanner.Task.REST and agent.task_target != agent.home):
 		_pack_for_the_trip(agent, life)
 
 
-## Takes rations for the round trip, never more than this resident's share, and tells the family what is coming.
+## Takes rations for the trip (there and back, or one way when moving), never more than this resident's share,
+## and tells the family what is coming.
 static func _pack_for_the_trip(agent: Agent, life: TownLife) -> void:
 	var home: Household = life.household_of(agent.home)
 	if home == null or agent.task_target == null:
 		return
-	var round_trip: float = 2.0 * LifePlanner.trip_days(agent.position, agent.task_target.door_world_pos, agent.stats)
+	var one_way: float = LifePlanner.trip_days(agent.position, agent.task_target.door_world_pos, agent.stats)
+	var round_trip: float = 2.0 * one_way
+	var days: float = one_way if agent.task == LifePlanner.Task.MOVE else round_trip
 	if life.is_at_home(agent):
 		var share: float = home.food / float(maxi(home.residents.size(), 1))
 		var room: float = maxf(0.0, LifeRules.CARRY_MAX - agent.stats.carried_food)
-		life.take_food(home, agent, minf(minf(ceilf(round_trip), share), room))
+		life.take_food(home, agent, minf(minf(ceilf(days), share), room))
 	if agent.task == LifePlanner.Task.FETCH_FOOD:
 		home.incoming[agent.stats.agent_id] = maxf(0.0, LifeRules.CARRY_MAX - round_trip)
 
@@ -222,11 +230,10 @@ static func _steal(agent: Agent, life: TownLife, town: TownMap, day_float: float
 static func _raid(agent: Agent, life: TownLife, town: TownMap) -> void:
 	var raid: RaidBoard.Raid = agent.raid
 	if raid.phase != RaidBoard.Phase.RETURNING:
-		var rally: Vector2 = _door_front(town, raid.target)
-		if agent.current_building == null and agent.position.distance_to(rally) <= SocialRules.RALLY_PX:
+		if _waiting_to_raid(agent, town):
 			_stop(agent, &"RAID")
 		else:
-			_walk_to(agent, town, rally, &"RAID")
+			_walk_to(agent, town, _door_front(town, raid.target), &"RAID")
 		return
 	if not _at_door(agent, town, agent.home):
 		_walk_to(agent, town, _door_front(town, agent.home), &"RAID")
@@ -237,6 +244,13 @@ static func _raid(agent: Agent, life: TownLife, town: TownMap) -> void:
 	life.raid_board.forget(agent)
 	_finish(agent, life)
 	_stop(agent, &"IDLE_WANDER")
+
+
+## At the other door and not yet on the way home.
+static func _waiting_to_raid(agent: Agent, town: TownMap) -> bool:
+	var raid := agent.raid as RaidBoard.Raid
+	return raid != null and raid.phase != RaidBoard.Phase.RETURNING and agent.current_building == null \
+		and agent.position.distance_to(_door_front(town, raid.target)) <= SocialRules.RALLY_PX
 
 
 static func _farm(agent: Agent, town: TownMap, rng: RandomNumberGenerator) -> void:
@@ -324,7 +338,12 @@ static func _bed_down(agent: Agent, life: TownLife, town: TownMap, day_float: fl
 static func _can_lodge(agent: Agent, life: TownLife, building: BuildingZone) -> bool:
 	if building.is_breached() or not building.can_enter():
 		return false
-	return building == agent.home or life.household_of(building).guest_space() > 0
+	if agent.raid != null and building == (agent.raid as RaidBoard.Raid).target:
+		return false
+	var household: Household = life.household_of(building)
+	if household.banned.has(agent.stats.agent_id):
+		return false
+	return building == agent.home or household.guest_space() > 0
 
 
 static func _find_lodging(agent: Agent, life: TownLife, town: TownMap) -> BuildingZone:

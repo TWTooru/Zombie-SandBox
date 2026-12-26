@@ -54,6 +54,7 @@ func reset() -> void:
 	_roster = []
 	_morning_day = -1
 	_council_day = -1
+	now = 0.0
 	bonded = false
 	raid_board.reset()
 	tally = {}

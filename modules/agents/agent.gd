@@ -172,6 +172,10 @@ func tick_conversion(sim_hours_delta: float, spawn_mutation: int, long_term_scal
 		stats.conversion_hours_left = 0.0
 		stats.ammo = 0
 		reasons = PackedStringArray()
+		task = -1
+		task_target = null
+		hauling = false
+		lodging = null
 		stats.apply_mutation(spawn_mutation, long_term_scale)
 		target_building = null
 		target_drop = null

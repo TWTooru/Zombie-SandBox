@@ -203,7 +203,13 @@ func forget(agent: Agent) -> void:
 	raid.defenders.erase(agent)
 	if agent in raid.party:
 		raid.party.erase(agent)
-		if agent == raid.captain and raid.phase != Phase.RETURNING:
+		if raid.phase == Phase.FIGHTING:
+			# The fight goes on under whoever is left.
+			if raid.party.is_empty():
+				_break_off(raid)
+			elif agent == raid.captain:
+				raid.captain = raid.party[0]
+		elif agent == raid.captain and raid.phase != Phase.RETURNING:
 			disband(raid)
 
 
@@ -245,6 +251,9 @@ func _confront(raid: Raid, arrived: Array[Agent], day_float: float) -> void:
 		_plunder(raid, arrived, SocialRules.SURRENDER_SHARE)
 		return
 
+	# Whoever is at the door leads them; a leader still on the road would break the party up.
+	if not raid.captain in arrived:
+		raid.captain = arrived[0]
 	raid.phase = Phase.FIGHTING
 	raid.defenders = defenders
 	raid.starting = [arrived.size(), defenders.size()]
@@ -268,7 +277,7 @@ func _fight(raid: Raid, day_float: float, rng: RandomNumberGenerator) -> void:
 	for fighter: Agent in raid.party + raid.defenders:
 		# Anyone who has stopped fighting has seen something worse.
 		if Household.is_living(fighter) and fighter.stats.state_name != &"FIGHT":
-			disband(raid)
+			_break_off(raid)
 			return
 	if day_float < raid.next_round - TownLife.EPSILON:
 		return
@@ -311,6 +320,17 @@ func _plunder(raid: Raid, takers: Array[Agent], share: float) -> void:
 		if not target.residents.is_empty():
 			target.add_grudge(raid.home.building_id, SocialRules.GRUDGE_ROBBED)
 		_log(raid, "%s搶了%s，搶走 %d 份糧" % [raid.home.building_name, raid.target.building_name, int(taken)])
+	else:
+		# Coming to blows is not forgotten just because the shelves were bare.
+		if raid.phase == Phase.FIGHTING and not target.residents.is_empty():
+			target.add_grudge(raid.home.building_id, SocialRules.GRUDGE_REPELLED)
+		_log(raid, "%s到了%s，什麼也沒搶到" % [raid.home.building_name, raid.target.building_name])
+	disband(raid)
+
+
+## A fight that ends with no winner.
+func _break_off(raid: Raid) -> void:
+	_log(raid, "%s和%s打到一半就散了" % [raid.home.building_name, raid.target.building_name])
 	disband(raid)
 
 

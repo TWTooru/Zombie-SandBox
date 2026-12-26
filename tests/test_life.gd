@@ -447,6 +447,12 @@ func _test_choosing_other_tasks() -> void:
 	_runner.assert_eq(choice["target"], hospital, "wounded rest: in a nearby hospital")
 	hurt.position = hospital.door_world_pos + Vector2(2000.0, 0.0)
 	_runner.assert_eq(_choose(life, hurt)["target"], _house(0), "wounded rest: at home when the hospital is far")
+	hurt.position = hospital.door_world_pos + Vector2(100.0, 0.0)
+	hurt.stats.hunger = 4.0
+	_runner.assert_eq(_choose(life, hurt)["target"], _house(0), "wounded rest: home to eat when hungry")
+	hurt.stats.hunger = 0.0
+	life.household_of(hospital).banned[hurt.stats.agent_id] = true
+	_runner.assert_eq(_choose(life, hurt)["target"], _house(0), "wounded rest: not where they were thrown out")
 
 
 func _test_choosing_under_pressure() -> void:
