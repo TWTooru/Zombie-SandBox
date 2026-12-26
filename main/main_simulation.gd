@@ -335,7 +335,9 @@ func start_new_simulation() -> void:
 		origin_name = "中央醫院"
 	elif cfg.patient_zero_spawn == SimConfigNode.SpawnMode.TRANSIT_HUB:
 		origin_name = "公車總站"
-	inspector_and_log.append_log("[Day 1 02:00] 爆發開始：%s出現零號病人！" % origin_name)
+	inspector_and_log.append_log("[Day 1 02:00] 對外道路全部中斷，不再有物資送進小鎮")
+	if cfg != null and cfg.initial_infected > 0:
+		inspector_and_log.append_log("[Day 1 02:00] 爆發開始：%s出現零號病人！" % origin_name)
 	var counts: Dictionary = get_population_counts()
 	chart.record_sample(clock.get_day_float(), int(counts["humans"]), int(counts["zombies"]))
 	hud.update_status(
@@ -383,17 +385,23 @@ func step_frame(real_delta: float) -> void:
 	_update_agent_visuals(real_delta, is_sim_running)
 
 	var counts: Dictionary = get_population_counts()
+	if int(counts["zombies"]) > 0 and clock.note_outbreak():
+		inspector_and_log.append_log("[%s] 爆發：第一隻殭屍出現在%s附近" % [clock.get_formatted_time(), _first_zombie_place()])
 	var outcome: StringName = clock.check_end_condition(
 		int(counts["humans"]),
 		int(counts["zombies"]),
-		int(counts["converting"]),
+		int(counts["converting"]) + int(counts["infected"]),
 		bus
 	)
 	if outcome != &"":
 		var summary := ""
 		if outcome == &"zombies_win":
 			summary = "第 %d 天全鎮淪陷！所有人類皆已陣亡或轉化（累積死亡 %d）" % [clock.current_day, dead_count]
+		elif outcome == &"town_dead":
+			summary = "第 %d 天，小鎮裡已經沒有人了（累積死亡 %d）" % [clock.current_day, dead_count]
+			evolution_manager.reset()
 		else:
+			evolution_manager.reset()
 			summary = "第 %d 天疫情肅清！剩餘 %d 名倖存者守住城鎮（累積死亡 %d）" % [clock.current_day, int(counts["humans"]), dead_count]
 		if god_powers.intervention_count == 0:
 			summary += " 你從未出手"
@@ -406,12 +414,20 @@ func step_frame(real_delta: float) -> void:
 	inspector_and_log.refresh_inspected_agent()
 
 
-## Returns live faction counts: humans, armed, zombies, dead, and converting.
+func _first_zombie_place() -> String:
+	for agent: Agent in agents:
+		if is_instance_valid(agent) and agent.stats.role == AgentStats.Role.ZOMBIE and agent.stats.hp > 0.0:
+			return town_map.nearest_place_name(agent.position)
+	return ""
+
+
+## Returns live counts: humans, armed, zombies, dead, converting, and infected (bitten but still on their feet).
 func get_population_counts() -> Dictionary:
 	var humans: int = 0
 	var armed: int = 0
 	var zombies: int = 0
 	var converting: int = 0
+	var infected: int = 0
 
 	for agent: Agent in agents:
 		if not is_instance_valid(agent) or agent.is_queued_for_deletion() or agent.stats == null:
@@ -423,6 +439,8 @@ func get_population_counts() -> Dictionary:
 			converting += 1
 		elif agent.stats.hp > 0.0:
 			humans += 1
+			if agent.stats.is_infected:
+				infected += 1
 			if agent.stats.role == AgentStats.Role.ARMED:
 				armed += 1
 
@@ -432,6 +450,7 @@ func get_population_counts() -> Dictionary:
 		"zombies": zombies,
 		"dead": dead_count,
 		"converting": converting,
+		"infected": infected,
 	}
 
 
@@ -669,7 +688,9 @@ func _on_day_passed(day: int) -> void:
 
 	var cfg := _get_sim_config()
 	var evo_rate: float = cfg.evolution_rate if cfg != null else 1.0
-	evolution_manager.on_day_passed(day, evo_rate, living_zombies, _rng, _get_sim_events())
+	var outbreak_age: int = clock.get_outbreak_age()
+	if outbreak_age > 0:
+		evolution_manager.on_day_passed(outbreak_age, evo_rate, living_zombies, _rng, _get_sim_events())
 
 	if (day == 100 or day == 500 or day == 1000) and not clock.logged_milestones.has(day):
 		clock.logged_milestones[day] = true

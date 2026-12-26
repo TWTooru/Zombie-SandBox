@@ -11,6 +11,7 @@ func _ready() -> void:
 
 func _run() -> void:
 	SimConfig.reset_to_defaults()
+	SimConfig.initial_infected = 1
 	SimConfig.sim_speed = 10.0
 	var packed: PackedScene = load("res://main/main_simulation.tscn")
 	var sim: MainSimulation = packed.instantiate()

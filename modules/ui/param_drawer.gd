@@ -82,7 +82,7 @@ func _build_layout() -> void:
 	_pop_slider = pop_pair[0] as HSlider
 	_pop_value = pop_pair[1] as Label
 
-	var inf_pair := _add_slider_row("初始感染數", 1.0, 10.0, 1.0, _on_inf_changed)
+	var inf_pair := _add_slider_row("初始感染數", 0.0, 10.0, 1.0, _on_inf_changed)
 	_inf_slider = inf_pair[0] as HSlider
 	_inf_value = inf_pair[1] as Label
 

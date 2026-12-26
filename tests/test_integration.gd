@@ -72,12 +72,75 @@ func run(runner: Node) -> bool:
 
 	sim.free()
 
+	_test_peaceful_start(runner, packed)
+	_test_infected_start(runner, packed)
+	_test_outbreak_in_a_peaceful_town(runner, packed)
 	_test_regional_start(runner, packed)
 	_test_world_outlives_outcome(runner, packed)
 	_test_crates_in_main_scene(runner, packed)
 	await _test_god_wiring(runner, packed)
 	SimConfig.reset_to_defaults()
 	return true
+
+
+func _log_of(sim: MainSimulation) -> String:
+	return sim.inspector_and_log._log_text.text
+
+
+## One hour per step at 10x speed.
+func _advance_hours(sim: MainSimulation, hours: int) -> void:
+	for _i in range(hours):
+		sim.step_frame(0.1)
+
+
+func _test_peaceful_start(runner: Node, packed: PackedScene) -> void:
+	SimConfig.reset_to_defaults()
+	SimConfig.sim_speed = 10.0
+	var sim: MainSimulation = packed.instantiate()
+	runner.add_child(sim)
+	runner.assert_eq(int(sim.get_population_counts()["zombies"]), 0, "default start is peaceful: no zombies")
+	runner.assert_true(_log_of(sim).contains("對外道路全部中斷"), "default start is peaceful: the town is cut off")
+	runner.assert_true(not _log_of(sim).contains("零號病人"), "default start is peaceful: no patient zero")
+	_advance_hours(sim, 24 * 20)
+	runner.assert_eq(sim.hud.get_outcome_text(), "", "default start is peaceful: no eradication banner")
+	runner.assert_eq(sim.evolution_manager.unlocked_tier, 0, "default start is peaceful: no evolution")
+	sim.free()
+
+
+func _test_infected_start(runner: Node, packed: PackedScene) -> void:
+	SimConfig.reset_to_defaults()
+	SimConfig.initial_population = 60
+	SimConfig.initial_infected = 1
+	var sim: MainSimulation = packed.instantiate()
+	runner.add_child(sim)
+	runner.assert_true(_log_of(sim).contains("對外道路全部中斷"), "infected start still announces patient zero: cut off")
+	runner.assert_true(_log_of(sim).contains("零號病人"), "infected start still announces patient zero")
+	sim.step_frame(0.1)
+	runner.assert_eq(sim.clock.outbreak_day, 1, "infected start still announces patient zero: outbreak day 1")
+	sim.free()
+
+
+func _test_outbreak_in_a_peaceful_town(runner: Node, packed: PackedScene) -> void:
+	SimConfig.reset_to_defaults()
+	SimConfig.initial_population = 60
+	SimConfig.sim_speed = 10.0
+	var sim: MainSimulation = packed.instantiate()
+	runner.add_child(sim)
+	_advance_hours(sim, 24 * 19)
+	var victim: Agent = sim.agents[0]
+	victim.apply_bite_or_damage(0.0, true, 1.0, null)
+	_advance_hours(sim, 2)
+	runner.assert_true(_log_of(sim).contains("爆發"), "infecting a peaceful town starts the outbreak")
+	runner.assert_eq(sim.clock.get_outbreak_age(), 1, "infecting a peaceful town starts the outbreak: day 1")
+
+	sim.evolution_manager.unlocked_tier = 2
+	for a: Agent in sim.agents:
+		if a.stats.role == AgentStats.Role.ZOMBIE or a.stats.is_infected or a.stats.is_converting:
+			a.smite()
+	_advance_hours(sim, 1)
+	runner.assert_true(sim.hud.get_outcome_text().contains("疫情肅清"), "eradication resets evolution: banner")
+	runner.assert_eq(sim.evolution_manager.unlocked_tier, 0, "eradication resets evolution")
+	sim.free()
 
 
 ## Default view, outbreak locations, and how the starting population spreads over the region.
