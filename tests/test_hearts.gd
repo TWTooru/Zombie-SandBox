@@ -33,6 +33,10 @@ func run(runner: Node) -> bool:
 	_test_help()
 	_test_hard_feelings()
 	_test_sightings()
+	_test_exile()
+	_test_friends()
+	_test_overthrow()
+	_test_clash()
 
 	_end_scene()
 	_town.free()
@@ -535,3 +539,203 @@ func _test_sightings() -> void:
 	_runner.assert_eq(_life.household_of(other).believed_food(house.building_id, _day), 30.0, "sightings come from people: and told the household")
 	_runner.assert_eq(_life.household_of(other).believed_food(house.building_id, _day + 11.0), 0.0, "sightings come from people: old news lapses")
 	_runner.assert_true(not mate.seen.has(house.building_id), "sightings come from people: nobody spies on their own home")
+
+
+func _test_exile() -> void:
+	var house: BuildingZone = _house(0)
+	_new_scene()
+	var household: Household = _household(house, 5, 0.3, 7.5)
+	var boss: Agent = household.leader
+	var friend: Agent = household.residents[4]
+	var spare: Agent = household.residents[3]
+	var pal: Agent = household.residents[2]
+	boss.close_ids = [friend.stats.agent_id]
+	spare.close_ids = [pal.stats.agent_id]
+	pal.close_ids = [spare.stats.agent_id]
+	household.incoming[spare.stats.agent_id] = 30.0
+	var out: Agent = Leadership.try_exile_for_food(household, _life, _day)
+	_runner.assert_true(out == spare, "lean times, hard leader: the least respected outsider goes")
+	_runner.assert_true(out.home == null and out.stats.carried_food == 3.0, "exile leaves with little (%.1f)" % out.stats.carried_food)
+	_runner.assert_true(household.banned.has(out.stats.agent_id) and not household.incoming.has(out.stats.agent_id), "exile leaves with little: barred, nothing on the way")
+	_runner.assert_true(out.left_because == &"exiled" and out.refused.has(house.building_id), "exile leaves with little: remembers why")
+	_runner.assert_true(absf(pal.stats.grievance - 40.0) < 0.01, "exile leaves with little: friends resent it (%.1f)" % pal.stats.grievance)
+	_runner.assert_eq(pal.stats.grievance_reason, &"exile", "exile leaves with little: reason")
+	_runner.assert_true(Leadership.try_exile_for_food(household, _life, _day + 2.0) == null, "lean times, hard leader: not again within three days")
+	_runner.assert_true(Leadership.try_exile_for_food(household, _life, _day + 3.0) != null, "lean times, hard leader: again after three days")
+	_runner.assert_true(_books_balance(), "exile leaves with little: books balance")
+
+	_new_scene()
+	household = _household(house, 5, 0.29, 7.5)
+	out = Leadership.try_exile_for_food(household, _life, _day)
+	_runner.assert_eq(out.stats.carried_food, 0.0, "exile leaves with little: the meanest give nothing")
+
+	_new_scene()
+	household = _household(house, 5, 0.5, 7.5)
+	_runner.assert_true(Leadership.try_exile_for_food(household, _life, _day) == null, "lean times, hard leader: a fair one keeps everyone")
+	household.leader.stats.conscience = 0.3
+	household.food = 10.0
+	_runner.assert_true(Leadership.try_exile_for_food(household, _life, _day) == null, "lean times, hard leader: not while there is food")
+
+	_new_scene()
+	household = _household(house, 4, 0.3, 4.0)
+	household.residents[3].position += Vector2(1000.0, 0.0)
+	var next_in_line: Agent = household.residents[2]
+	_runner.assert_true(Leadership.try_exile_for_food(household, _life, _day) == next_in_line, "only those at home are exiled")
+	_new_scene()
+	household = _household(house, 3, 0.3, 3.0)
+	for i in range(1, 3):
+		household.residents[i].position += Vector2(1000.0, 0.0)
+	_runner.assert_true(Leadership.try_exile_for_food(household, _life, _day) == null, "only those at home are exiled: nobody to throw out")
+
+
+func _test_friends() -> void:
+	var house: BuildingZone = _house(0)
+	_new_scene()
+	_set_food(house, 500.0)
+	var a := _resident(house, 20.0)
+	var b := _resident(house, 12.0)
+	_pass_days(1)
+	var c := _resident(house, 8.0)
+	var d := _resident(house, 7.0)
+	_runner.assert_true(b.stats.agent_id in a.close_ids, "stale friends are dropped: friends to begin with")
+	b.stats.hp = 0.0
+	_pass_days(1)
+	_runner.assert_true(not (b.stats.agent_id in a.close_ids), "stale friends are dropped: the dead")
+	_runner.assert_true(not (c.stats.agent_id in a.close_ids), "stale friends are dropped: newcomers wait")
+	_pass_days(5)
+	_runner.assert_true(c.stats.agent_id in a.close_ids and a.stats.agent_id in c.close_ids, "stale friends are dropped: housemates fill the gap")
+	d.stats.role = AgentStats.Role.ZOMBIE
+	_pass_days(1)
+	_runner.assert_true(not (d.stats.agent_id in a.close_ids), "stale friends are dropped: the turned")
+
+
+## A leader and `voters` others at home; the first `angry` of them are fed up, the first is bold enough to lead.
+func _unrest(voters: int, angry: int, leader_conscience: float) -> Household:
+	_new_scene()
+	var house: BuildingZone = _house(0)
+	var household: Household = _household(house, voters + 1, leader_conscience, 500.0)
+	household.leader.stats.nerve = 0.5
+	for i in range(1, voters + 1):
+		var resident: Agent = household.residents[i]
+		resident.stats.nerve = 0.65 if i == 1 else 0.5
+		resident.stats.grievance = 75.0 if i == 1 else (55.0 if i <= angry else 10.0)
+	return household
+
+
+## Calls for an overthrow morning after morning until somebody stands up.
+func _rise(household: Household) -> StringName:
+	for i in range(200):
+		var result: StringName = Leadership.try_overthrow(household, _life, _day + i * 6.0, _rng)
+		if result != &"":
+			return result
+	return &""
+
+
+func _test_overthrow() -> void:
+	for conscience: float in [0.6, 0.4]:
+		var household: Household = _unrest(5, 3, 0.7)
+		var old: Agent = household.leader
+		var heir: Agent = household.residents[2]
+		heir.stats.standing = 40.0
+		heir.stats.conscience = conscience
+		var bystander: Agent = household.residents[5]
+		bystander.stats.standing = 90.0
+		_runner.assert_eq(_rise(household), &"won", "majority topples the leader (%.1f)" % conscience)
+		_runner.assert_true(household.leader == heir, "majority topples the leader: the most respected supporter takes over")
+		_runner.assert_eq(old.home != null, conscience >= 0.5, "majority topples the leader: the old one stays only under a decent heir")
+		_runner.assert_true(household.residents[1].stats.grievance == 0.0, "majority topples the leader: grudges drop")
+
+	var household: Household = _unrest(5, 2, 0.4)
+	var ringleader: Agent = household.residents[1]
+	var boss: Agent = household.leader
+	_runner.assert_eq(_rise(household), &"lost", "minority fails")
+	_runner.assert_true(ringleader.home == null and household.banned.has(ringleader.stats.agent_id), "minority fails: a hard leader throws out the ringleader")
+	_runner.assert_true(household.leader == boss, "minority fails: the leader stays")
+
+	household = _unrest(11, 5, 0.6)
+	ringleader = household.residents[1]
+	_runner.assert_eq(_rise(household), &"lost", "minority fails under a decent leader")
+	_runner.assert_true(ringleader.home == null and not household.banned.has(ringleader.stats.agent_id), "minority fails: the ringleader walks out")
+	_runner.assert_eq(household.residents.size(), 12 - 4, "minority fails: at most three follow")
+	_runner.assert_eq(ringleader.left_because, &"grievance", "minority fails: left over a grievance")
+
+	household = _unrest(5, 5, 0.7)
+	household.residents[1].stats.grievance = 69.0
+	_runner.assert_eq(_rise(household), &"", "calm people do not revolt: not angry enough")
+	household = _unrest(5, 5, 0.7)
+	household.residents[1].stats.nerve = 0.59
+	_runner.assert_eq(_rise(household), &"", "calm people do not revolt: not bold enough")
+	household = _unrest(5, 2, 0.6)
+	household.residents[2].stats.nerve = 0.9
+	household.residents[2].stats.grievance = 90.0
+	_runner.assert_eq(_rise(household), &"lost", "calm people do not revolt: one attempt")
+	var day: float = household.overthrow_day
+	var again := false
+	for i in range(40):
+		household.residents[1].stats.grievance = 90.0
+		household.residents[1].stats.nerve = 1.0
+		again = again or Leadership.try_overthrow(household, _life, day + 4.0, _rng) != &""
+	_runner.assert_true(not again, "calm people do not revolt: not twice in five days")
+
+
+func _fighter(role: int = AgentStats.Role.CIVILIAN) -> Agent:
+	_next_id += 1
+	var agent := Agent.new()
+	agent.setup(_next_id, role, _rng)
+	agent.stats.fitness = 0.6
+	agent.stats.nerve = 0.6
+	agent.stats.skill = 0.6
+	_agents.append(agent)
+	return agent
+
+
+func _brawl(mine: Array[Agent], theirs: Array[Agent], rng: RandomNumberGenerator) -> Array[Agent]:
+	var killed: Array[Agent] = []
+	for _i in range(20):
+		var result: Dictionary = Clash.fight_round(mine, theirs, rng)
+		killed.append_array(result["killed"])
+		if Clash.is_beaten(mine, mine.size()) or Clash.is_beaten(theirs, theirs.size()):
+			break
+	return killed
+
+
+func _test_clash() -> void:
+	_new_scene()
+	var one := _fighter()
+	_runner.assert_true(absf(Clash.power([one] as Array[Agent]) - 0.6) < 0.001, "power counts guns and wounds: whole")
+	one.stats.hp = 50.0
+	_runner.assert_true(absf(Clash.power([one] as Array[Agent]) - 0.3) < 0.001, "power counts guns and wounds: hurt")
+	var gunner := _fighter(AgentStats.Role.ARMED)
+	_runner.assert_true(absf(Clash.power([gunner] as Array[Agent]) - 1.5) < 0.001, "power counts guns and wounds: armed")
+	gunner.stats.ammo = 0
+	_runner.assert_true(absf(Clash.power([gunner] as Array[Agent]) - 0.6) < 0.001, "power counts guns and wounds: empty gun")
+
+	var rng := RandomNumberGenerator.new()
+	var dead := 0
+	var shot_dead := 0
+	var causes_ok := true
+	for seed_value in range(200):
+		rng.seed = seed_value
+		_new_scene()
+		var mine: Array[Agent] = [_fighter(), _fighter(), _fighter()]
+		var theirs: Array[Agent] = [_fighter(), _fighter(), _fighter()]
+		dead += _brawl(mine, theirs, rng).size()
+		_new_scene()
+		var gang: Array[Agent] = []
+		for i in range(6):
+			gang.append(_fighter(AgentStats.Role.ARMED))
+		var victim: Array[Agent] = [_fighter()]
+		var killed: Array[Agent] = _brawl(gang, victim, rng)
+		shot_dead += killed.size()
+		for body: Agent in killed:
+			causes_ok = causes_ok and body.left_because == &"killed_by_people" and body.stats.kills == 0
+	_runner.assert_eq(dead, 0, "healthy fists do not kill")
+	_runner.assert_true(shot_dead > 0 and causes_ok, "guns can kill (%d)" % shot_dead)
+
+	_new_scene()
+	var four: Array[Agent] = [_fighter(), _fighter(), _fighter(), _fighter()]
+	four[0].stats.hp = 40.0
+	four[1].stats.hp = 10.0
+	_runner.assert_true(not Clash.is_beaten(four, 4), "beaten at half: two of four still stand firm")
+	four[2].stats.hp = 30.0
+	_runner.assert_true(Clash.is_beaten(four, 4), "beaten at half: three of four down")

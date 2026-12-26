@@ -5,6 +5,7 @@ extends RefCounted
 ## The food books always balance: initial + farmed == eaten + lost + what is stored and carried.
 
 signal logged(key: String, text: String)
+signal shot_fired(shooter: Agent, target: Agent)
 
 const EPSILON: float = 0.001
 
@@ -16,6 +17,8 @@ var lost_food: float = 0.0
 var accident_chance: float = LifeRules.ACCIDENT_CHANCE
 var score_noise: float = LifeRules.SCORE_NOISE
 
+## The day float of the latest tick.
+var now: float = 0.0
 ## True once the opening friendships have been made.
 var bonded: bool = false
 
@@ -76,6 +79,7 @@ func settle(agent: Agent, building: BuildingZone) -> bool:
 		Leadership.clear_grievance(agent)
 	household.residents.append(agent)
 	agent.home = building
+	agent.home_since_day = now
 	return true
 
 
@@ -198,6 +202,7 @@ func total_food(agents: Array[Agent]) -> float:
 ## Each day opens with filling empty posts and, once everyone is up, closes the morning's business.
 func tick(agents: Array[Agent], day_float: float, hours: float, rng: RandomNumberGenerator) -> void:
 	_roster = agents
+	now = day_float
 	var due: Array[Agent] = []
 	var start: float = day_float - hours / 24.0
 	var risen_day: int = int(floor(day_float - LifeRules.WAKE_TO / 24.0))
@@ -242,6 +247,7 @@ func _open_morning(day: int, rng: RandomNumberGenerator) -> void:
 	if not bonded:
 		bonded = true
 		_make_friends(rng)
+	_tend_friendships(rng)
 	for household: Household in _households.values():
 		household.served.clear()
 		var current: Agent = household.leader
@@ -258,7 +264,8 @@ func _open_morning(day: int, rng: RandomNumberGenerator) -> void:
 
 
 ## Once everyone has woken: old feelings fade, and who was given less than their housemates is noted.
-func _council(_day: int, _rng: RandomNumberGenerator) -> void:
+func _council(day: int, rng: RandomNumberGenerator) -> void:
+	var morning: float = day + LifeRules.WAKE_TO / 24.0
 	for household: Household in _households.values():
 		_fade(household.grudges, SocialRules.GRUDGE_DECAY)
 		_fade(household.favours, SocialRules.FAVOUR_DECAY)
@@ -271,6 +278,8 @@ func _council(_day: int, _rng: RandomNumberGenerator) -> void:
 			if resident != household.leader and _is_living(resident) and household.served.has(resident.stats.agent_id) \
 					and household.served[resident.stats.agent_id] < most - EPSILON:
 				Leadership.add_grievance(resident, SocialRules.GRIEVANCE_UNFAIR, &"unfair")
+		Leadership.try_overthrow(household, self, morning, rng)
+		Leadership.try_exile_for_food(household, self, morning)
 
 
 func _fade(feelings: Dictionary, amount: float) -> void:
@@ -280,18 +289,42 @@ func _fade(feelings: Dictionary, amount: float) -> void:
 			feelings.erase(key)
 
 
+## The dead and the turned are no longer anyone's friend; long-time housemates take their place.
+func _tend_friendships(rng: RandomNumberGenerator) -> void:
+	var living: Dictionary = {}
+	for agent: Agent in _roster:
+		if is_instance_valid(agent) and _is_living(agent):
+			living[agent.stats.agent_id] = agent
+	for agent: Agent in living.values():
+		for i in range(agent.close_ids.size() - 1, -1, -1):
+			if not living.has(agent.close_ids[i]):
+				agent.close_ids.remove_at(i)
+	for household: Household in _households.values():
+		var settled: Array[Agent] = []
+		for resident: Agent in household.residents:
+			if _is_living(resident) and now - resident.home_since_day >= SocialRules.CLOSE_AFTER_DAYS:
+				settled.append(resident)
+		_pair_up(settled, rng)
+
+
 ## Each resident picks up to three of the people they live with.
 func _make_friends(rng: RandomNumberGenerator) -> void:
 	for household: Household in _households.values():
-		for resident: Agent in household.residents:
-			var others: Array[Agent] = []
-			for other: Agent in household.residents:
-				if other != resident and other.close_ids.size() < SocialRules.CLOSE_MAX and not other.stats.agent_id in resident.close_ids:
-					others.append(other)
-			while resident.close_ids.size() < SocialRules.CLOSE_MAX and not others.is_empty():
-				var friend: Agent = others.pop_at(rng.randi_range(0, others.size() - 1))
-				resident.close_ids.append(friend.stats.agent_id)
-				friend.close_ids.append(resident.stats.agent_id)
+		_pair_up(household.residents, rng)
+
+
+func _pair_up(people: Array[Agent], rng: RandomNumberGenerator) -> void:
+	for resident: Agent in people:
+		if resident.close_ids.size() >= SocialRules.CLOSE_MAX:
+			continue
+		var others: Array[Agent] = []
+		for other: Agent in people:
+			if other != resident and other.close_ids.size() < SocialRules.CLOSE_MAX and not other.stats.agent_id in resident.close_ids:
+				others.append(other)
+		while resident.close_ids.size() < SocialRules.CLOSE_MAX and not others.is_empty():
+			var friend: Agent = others.pop_at(rng.randi_range(0, others.size() - 1))
+			resident.close_ids.append(friend.stats.agent_id)
+			friend.close_ids.append(resident.stats.agent_id)
 
 
 func wake_hour(agent: Agent) -> float:

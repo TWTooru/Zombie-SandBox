@@ -67,3 +67,36 @@ const MOVE_GRIEVANCE_WEIGHT: float = 0.3
 
 ## How long after a delivery a passer-by still catches sight of it.
 const DELIVERY_SEEN_HOURS: float = 2.0
+
+# Throwing people out
+const EXILE_BELOW_DAYS: float = 2.0
+const EXILE_CONSCIENCE: float = 0.4
+const EXILE_EVERY_DAYS: float = 3.0
+const EXILE_PARCEL: float = 3.0
+const EXILE_NOTHING_CONSCIENCE: float = 0.3
+const GRIEVANCE_EXILE: float = 40.0
+
+# Overthrowing a leader
+const OVERTHROW_GRIEVANCE: float = 70.0
+const OVERTHROW_NERVE: float = 0.6
+## Chance each morning is this times nerve.
+const OVERTHROW_CHANCE: float = 0.3
+const OVERTHROW_EVERY_DAYS: float = 5.0
+const OVERTHROW_MIN_RESIDENTS: int = 3
+const SUPPORT_GRIEVANCE: float = 50.0
+const DECENT_CONSCIENCE: float = 0.5
+const FOLLOWERS_MAX: int = 3
+## A beaten side led by someone this bold fights anyway.
+const STAND_NERVE: float = 0.7
+const OVERTHROW_ROUNDS: int = 2
+
+# Fighting
+const POWER_GUN: float = 2.5
+const HIT_BASE: float = 0.35
+const HIT_SKILL: float = 0.3
+const FIST_DAMAGE: float = 15.0
+const GUN_DAMAGE: float = 40.0
+const BOW_OUT_HP: float = 40.0
+
+# Friendship by living together
+const CLOSE_AFTER_DAYS: float = 5.0

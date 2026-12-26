@@ -54,6 +54,134 @@ static func aid_for(giver: Household, asker: Agent) -> float:
 	return clampf(spare, 0.0, SocialRules.AID_MAX)
 
 
+## Puts someone out of the house for good, with a small parcel if the leader has any heart.
+static func exile(household: Household, agent: Agent, life: TownLife) -> void:
+	var keeper: Agent = household.keeper()
+	for resident: Agent in household.residents:
+		if resident != agent and agent.stats.agent_id in resident.close_ids:
+			add_grievance(resident, SocialRules.GRIEVANCE_EXILE, &"exile")
+	if keeper != null and keeper.stats.conscience >= SocialRules.EXILE_NOTHING_CONSCIENCE:
+		life.take_food(household, agent, SocialRules.EXILE_PARCEL)
+	household.banned[agent.stats.agent_id] = true
+	_send_away(household, agent, life, &"exiled")
+	life.logged.emit("", "%s把%s趕走了" % [household.building.building_name, agent.stats.display_name])
+
+
+## A hard leader short of food throws out the least respected resident who is not one of their own.
+static func try_exile_for_food(household: Household, life: TownLife, day_float: float) -> Agent:
+	var leader: Agent = household.acting_leader()
+	if leader == null or leader.stats.conscience >= SocialRules.EXILE_CONSCIENCE \
+			or day_float - household.exiled_day < SocialRules.EXILE_EVERY_DAYS - TownLife.EPSILON \
+			or household.food / float(household.residents.size()) >= SocialRules.EXILE_BELOW_DAYS:
+		return null
+	var least: Agent = null
+	for resident: Agent in household.residents:
+		if resident == leader or not Household.is_living(resident) or not Household.is_home(resident) \
+				or resident.stats.agent_id in leader.close_ids:
+			continue
+		if least == null or resident.stats.standing < least.stats.standing:
+			least = resident
+	if least == null:
+		return null
+	household.exiled_day = day_float
+	exile(household, least, life)
+	return least
+
+
+## One bold, fed-up resident may stand against the leader. Returns &"", &"won" or &"lost".
+static func try_overthrow(household: Household, life: TownLife, day_float: float, rng: RandomNumberGenerator) -> StringName:
+	var leader: Agent = household.leader
+	if household.residents.size() < SocialRules.OVERTHROW_MIN_RESIDENTS or leader == null or not is_instance_valid(leader) \
+			or not Household.is_living(leader) or not Household.is_home(leader) \
+			or day_float - household.overthrow_day < SocialRules.OVERTHROW_EVERY_DAYS - TownLife.EPSILON:
+		return &""
+
+	var voters: Array[Agent] = []
+	var supporters: Array[Agent] = []
+	var ringleader: Agent = null
+	for resident: Agent in household.residents:
+		if resident == leader or not Household.is_living(resident) or not Household.is_home(resident):
+			continue
+		voters.append(resident)
+		if resident.stats.grievance >= SocialRules.SUPPORT_GRIEVANCE:
+			supporters.append(resident)
+		if ringleader == null and resident.stats.grievance >= SocialRules.OVERTHROW_GRIEVANCE \
+				and resident.stats.nerve >= SocialRules.OVERTHROW_NERVE \
+				and rng.randf() < resident.stats.nerve * SocialRules.OVERTHROW_CHANCE:
+			ringleader = resident
+	if ringleader == null:
+		return &""
+
+	household.overthrow_day = day_float
+	var won: bool = supporters.size() * 2 > voters.size()
+	var loyal: Array[Agent] = [leader]
+	for resident: Agent in voters:
+		if not resident in supporters:
+			loyal.append(resident)
+	var losers: Array[Agent] = loyal if won else supporters
+	var captain: Agent = leader if won else ringleader
+	if captain.stats.nerve >= SocialRules.STAND_NERVE:
+		_scuffle(household, losers, supporters if won else loyal, life, rng)
+
+	var name: String = household.building.building_name
+	if won:
+		var heir: Agent = null
+		for resident: Agent in supporters:
+			if Household.is_living(resident) and (heir == null or resident.stats.standing > heir.stats.standing):
+				heir = resident
+		if heir == null:
+			return &"lost"
+		household.leader = heir
+		for resident: Agent in household.residents:
+			clear_grievance(resident)
+		life.logged.emit("", "%s的住戶推翻了%s，改由%s當頭目" % [name, leader.stats.display_name, heir.stats.display_name])
+		if Household.is_living(leader) and heir.stats.conscience < SocialRules.DECENT_CONSCIENCE:
+			exile(household, leader, life)
+		return &"won"
+
+	life.logged.emit("", "%s的%s想拉下頭目，沒有成功" % [name, ringleader.stats.display_name])
+	if not Household.is_living(ringleader):
+		return &"lost"
+	if leader.stats.conscience < SocialRules.DECENT_CONSCIENCE:
+		exile(household, ringleader, life)
+		return &"lost"
+	var followers: Array[Agent] = []
+	for resident: Agent in supporters:
+		if resident != ringleader and Household.is_living(resident):
+			followers.append(resident)
+	followers.sort_custom(func(a: Agent, b: Agent) -> bool: return a.stats.grievance > b.stats.grievance)
+	followers = followers.slice(0, SocialRules.FOLLOWERS_MAX)
+	followers.push_front(ringleader)
+	for resident: Agent in followers:
+		_send_away(household, resident, life, &"grievance")
+	life.logged.emit("", "%s帶著 %d 人離開了%s" % [ringleader.stats.display_name, followers.size() - 1, name])
+	return &"lost"
+
+
+static func _scuffle(household: Household, one: Array[Agent], other: Array[Agent], life: TownLife, rng: RandomNumberGenerator) -> void:
+	var sizes: Array[int] = [one.size(), other.size()]
+	var dead: int = 0
+	for _i in range(SocialRules.OVERTHROW_ROUNDS):
+		var result: Dictionary = Clash.fight_round(one, other, rng)
+		dead += result["killed"].size()
+		for shot: Dictionary in result["shots"]:
+			life.shot_fired.emit(shot["from"], shot["to"])
+		if Clash.is_beaten(one, sizes[0]) or Clash.is_beaten(other, sizes[1]):
+			break
+	if dead > 0:
+		life.logged.emit("", "%s的人自己打了起來，死了 %d 人" % [household.building.building_name, dead])
+
+
+static func _send_away(household: Household, agent: Agent, life: TownLife, why: StringName) -> void:
+	agent.refused[household.building.building_id] = life.now
+	life.leave_home(agent)
+	agent.left_because = why
+	agent.task = -1
+	agent.task_target = null
+	agent.hauling = false
+	agent.lodging = null
+
+
 static func add_grievance(agent: Agent, amount: float, reason: StringName) -> void:
 	var stats: AgentStats = agent.stats
 	if amount > 0.0:

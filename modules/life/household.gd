@@ -25,6 +25,8 @@ var known_thieves: Dictionary = {}
 var seen: Dictionary = {}
 ## When food was last carried in through this door.
 var delivered_at: float = -1.0
+var exiled_day: float = -INF
+var overthrow_day: float = -INF
 
 
 func _init(zone: BuildingZone = null) -> void:
