@@ -582,7 +582,7 @@ func _test_exile() -> void:
 	household = _household(house, 5, 0.5, 7.5)
 	_runner.assert_true(Leadership.try_exile_for_food(household, _life, _day) == null, "lean times, hard leader: a fair one keeps everyone")
 	household.leader.stats.conscience = 0.3
-	household.food = 10.0
+	household.food = 5.0 * SocialRules.EXILE_BELOW_DAYS
 	_runner.assert_true(Leadership.try_exile_for_food(household, _life, _day) == null, "lean times, hard leader: not while there is food")
 
 	_new_scene()

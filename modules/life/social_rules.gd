@@ -62,14 +62,14 @@ const AID_KEEP_DAYS: float = 5.0
 const FAVOUR_OWED: float = 20.0
 
 # Leaving a leader one cannot stand
-const LEAVE_GRIEVANCE: float = 80.0
+const LEAVE_GRIEVANCE: float = 60.0
 const MOVE_GRIEVANCE_WEIGHT: float = 0.3
 
 ## How long after a delivery a passer-by still catches sight of it.
 const DELIVERY_SEEN_HOURS: float = 2.0
 
 # Throwing people out
-const EXILE_BELOW_DAYS: float = 2.0
+const EXILE_BELOW_DAYS: float = 3.0
 const EXILE_CONSCIENCE: float = 0.4
 const EXILE_EVERY_DAYS: float = 3.0
 const EXILE_PARCEL: float = 3.0
