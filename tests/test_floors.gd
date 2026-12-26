@@ -26,6 +26,10 @@ func run(runner: Node) -> bool:
 	_town.generate_town(FIRST_SEED)
 	_test_coordinates()
 	_test_paths()
+	_test_climbing()
+	_test_floors_apart()
+	_test_sound_between_floors()
+	_test_climber_fates()
 
 	_town.free()
 	return true
@@ -250,3 +254,157 @@ func _test_paths() -> void:
 	_town.damage_building_door(hospital, hospital.door_hp)
 	_runner.assert_eq(_climbs(_town.find_path(outside, bed, true)).size(), 2, "once the door is down zombies can go up")
 	_town.repair_building_door(hospital)
+
+
+## A scheduler, grid, and context around the town, with a fresh crowd each time.
+func _world() -> Dictionary:
+	var grid := SpatialGrid.new(64.0)
+	var sound := SoundManager.new()
+	sound.town = _town
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	return {"town": _town, "grid": grid, "sound": sound, "config": null, "is_night": false, "rng": rng,
+		"sched": AIScheduler.new(), "agents": [] as Array[Agent]}
+
+
+func _add(ctx: Dictionary, role: int, pos: Vector2, nerve: float = 0.9) -> Agent:
+	var agent := Agent.new()
+	agent.setup(ctx["agents"].size() + 1, role, ctx["rng"])
+	agent.stats.nerve = nerve
+	_town.put_agent(agent, pos)
+	ctx["grid"].insert(agent, pos)
+	ctx["sched"].register_agent(agent)
+	ctx["agents"].append(agent)
+	return agent
+
+
+func _end(ctx: Dictionary) -> void:
+	for agent: Agent in ctx["agents"]:
+		agent.free()
+	ctx["sound"].free()
+
+
+func _run_for(ctx: Dictionary, seconds: float, step: float = 0.1) -> void:
+	for _i: int in range(roundi(seconds / step)):
+		ctx["sound"].tick(step)
+		ctx["sched"].step_simulation(step, 0.0, ctx)
+
+
+## Puts someone on the hospital's ground-floor stairs with a path to a spot two floors up.
+func _climber(ctx: Dictionary) -> Agent:
+	var hospital: BuildingZone = _named("中央醫院")
+	var agent: Agent = _add(ctx, AgentStats.Role.CIVILIAN, _centre(hospital.stairs[0]))
+	var bed: Vector2 = _town.place_at(_centre(hospital.tile_rect.position + Vector2i(7, 7)), 2)
+	agent.path = _town.find_path(agent.position, bed, false)
+	agent.path_index = 0
+	agent.stats.state_name = &"TRAVEL"
+	return agent
+
+
+func _test_climbing() -> void:
+	var hospital: BuildingZone = _named("中央醫院")
+	var ctx: Dictionary = _world()
+	var agent: Agent = _climber(ctx)
+	var path: PackedVector2Array = agent.path.duplicate()
+	_run_for(ctx, 0.1)
+	_runner.assert_true(agent.is_climbing(), "reaching the stairs on the way up starts the climb")
+	_run_for(ctx, 1.3)
+	_runner.assert_eq([agent.floor_index, agent.position], [0, _centre(hospital.stairs[0])], "1.4 seconds in, still on the floor they left")
+	_runner.assert_eq([agent.path, agent.stats.state_name], [path, &"TRAVEL"], "nothing is decided half way up")
+	_run_for(ctx, 0.2)
+	_runner.assert_eq(agent.floor_index, 1, "1.6 seconds in, one floor up")
+	_runner.assert_eq(agent.street_pos(), _centre(hospital.stairs[0]), "and above where they started")
+	_runner.assert_eq(ctx["grid"].query_radius(agent.position, 1.0).size(), 1, "the grid knows where they came out")
+
+	# A path to another floor from nowhere near the stairs is not a flight of stairs.
+	var lost: Agent = _add(ctx, AgentStats.Role.CIVILIAN, _centre(hospital.tile_rect.position + Vector2i(12, 8)))
+	lost.path = PackedVector2Array([_town.place_at(lost.position, 1)])
+	lost.path_index = 0
+	lost.stats.state_name = &"TRAVEL"
+	ctx["sched"]._move_agent_substepped(lost, 8.0, _town, ctx["grid"])
+	_runner.assert_true(not lost.is_climbing() and lost.floor_index == 0, "nobody rises through the ceiling")
+	_end(ctx)
+
+
+func _test_floors_apart() -> void:
+	var hospital: BuildingZone = _named("中央醫院")
+	var street: Vector2 = _centre(hospital.tile_rect.position + Vector2i(7, 7))
+	var ctx: Dictionary = _world()
+	var upstairs: Agent = _add(ctx, AgentStats.Role.ARMED, _town.place_at(street, 1))
+	var below: Agent = _add(ctx, AgentStats.Role.ZOMBIE, street)
+	_runner.assert_eq(ctx["sched"]._compute_separation(upstairs, ctx["grid"]), Vector2.ZERO, "people on different floors do not jostle")
+	var hp: float = upstairs.stats.hp
+	var ammo: int = upstairs.stats.ammo
+	var shots: int = 0
+	var chased: bool = false
+	for _i: int in range(100):
+		_run_for(ctx, 0.1)
+		chased = chased or below.stats.state_name in [&"CHASE_PREY", &"BITE_INFECT"]
+		shots += int(upstairs.stats.state_name == &"ENGAGE_COMBAT")
+		if upstairs.floor_index != 1:
+			_town.put_agent(upstairs, _town.place_at(street, 1))
+	_runner.assert_eq([upstairs.stats.hp, upstairs.stats.ammo, shots, chased], [hp, ammo, 0, false], "ten seconds a floor apart: no bites, no shots, no chase")
+
+	var ground_person: Agent = _add(ctx, AgentStats.Role.CIVILIAN, street)
+	_town.put_agent(upstairs, _town.place_at(street, 1))
+	ctx["grid"].move(upstairs, upstairs.position)
+	_town.put_agent(below, street)
+	ctx["grid"].move(below, below.position)
+	var powers := GodPowers.new()
+	powers.setup(_town, ctx["grid"], ctx["sound"], SupplyManager.new(), Callable(), Callable())
+	powers.cast(GodPowers.Power.LIGHTNING, upstairs.position, 8.0, null, "t", ctx["rng"])
+	_runner.assert_true(upstairs.stats.hp <= 0.0 and below.stats.hp > 0.0 and ground_person.stats.hp > 0.0, "lightning strikes one floor only")
+	_end(ctx)
+
+
+func _test_sound_between_floors() -> void:
+	var hospital: BuildingZone = _named("中央醫院")
+	var street: Vector2 = _centre(hospital.tile_rect.position + Vector2i(7, 7))
+	var upstairs: Vector2 = _town.place_at(street, 1)
+	var sound := SoundManager.new()
+	sound.town = _town
+	for case: Array in [[330.0, true], [345.0, false]]:
+		sound.clear()
+		sound.emit_noise(street + Vector2(case[0], 0), &"gunshot")
+		_runner.assert_eq(not sound.get_strongest_audible_sound(upstairs).is_empty(), case[1], "a shot %d px off, one floor down" % case[0])
+	sound.clear()
+	sound.emit_noise(upstairs, &"gunshot")
+	var heard: Dictionary = sound.get_strongest_audible_sound(street + Vector2(330, 0))
+	_runner.assert_eq(heard.get("pos"), upstairs, "a shot upstairs is heard in the street, and says where it was")
+	_runner.assert_true(sound.get_strongest_audible_sound(street + Vector2(345, 0)).is_empty(), "but not as far")
+	for case: Array in [[210.0, true], [230.0, false]]:
+		sound.clear()
+		sound.emit_noise(street + Vector2(case[0], 0), &"gunshot")
+		_runner.assert_eq(not sound.get_strongest_audible_sound(_town.place_at(street, 2)).is_empty(), case[1], "a shot %d px off, two floors down" % case[0])
+	sound.free()
+
+
+## Whatever happens to someone on the stairs, they neither arrive later nor stay half way.
+func _test_climber_fates() -> void:
+	var fates: Dictionary = {
+		"dies": func(agent: Agent) -> void: agent.apply_bite_or_damage(1000.0, false, 0.0, null),
+		"is bitten to death and turns": func(agent: Agent) -> void:
+			agent.apply_bite_or_damage(1000.0, true, 1.0, null)
+			agent.tick_conversion(5.0, AgentStats.Mutation.NORMAL, 1.0),
+		"is bitten to death": func(agent: Agent) -> void: agent.apply_bite_or_damage(1000.0, true, 1.0, null),
+		"is struck": func(agent: Agent) -> void: agent.smite(),
+		"is set up anew": func(agent: Agent) -> void: agent.setup(1, AgentStats.Role.CIVILIAN, RandomNumberGenerator.new()),
+	}
+	for fate: String in fates:
+		var ctx: Dictionary = _world()
+		var agent: Agent = _climber(ctx)
+		_run_for(ctx, 0.5)
+		var climbing: bool = agent.is_climbing()
+		(fates[fate] as Callable).call(agent)
+		var stopped: bool = not agent.is_climbing()
+		var spot: Vector2 = agent.position
+		ctx["sched"].step_simulation(0.0, 0.0, ctx)
+		_runner.assert_true(climbing and stopped, "someone who %s on the stairs stops climbing" % fate)
+		if agent.stats.hp > 0.0 and not agent.stats.is_converting:
+			_runner.assert_eq(ctx["grid"].query_radius(spot, 1.0).size(), 1, "and is where the grid says after someone %s" % fate)
+		elif not agent.stats.is_converting:
+			_runner.assert_eq(ctx["grid"].query_radius(spot, 4.0).size(), 0, "and is cleared away after someone %s" % fate)
+		if agent.stats.state_name == &"CONVERTING" or agent.stats.hp <= 0.0:
+			_run_for(ctx, 3.0)
+			_runner.assert_eq([agent.floor_index, agent.position], [0, spot], "and never arrives upstairs after someone %s" % fate)
+		_end(ctx)

@@ -40,6 +40,12 @@ const PRESETS: Dictionary = {
 	},
 }
 
+## Each floor between a sound and its listener counts as this much more distance.
+const FLOOR_PX: float = 120.0
+
+## Given the town, sounds are judged by where they are in the street plan and how many floors away.
+var town: TownMap = null
+
 var _active_sounds: Array[Dictionary] = []
 
 
@@ -54,6 +60,8 @@ func emit_noise(world_pos: Vector2, kind: StringName, noise_mult: float = 1.0) -
 	if entry.is_empty():
 		_active_sounds.append(entry)
 	entry["pos"] = world_pos
+	entry["street"] = town.street_pos(world_pos) if town != null else world_pos
+	entry["floor"] = town.floor_of(world_pos) if town != null else 0
 	entry["radius"] = radius
 	entry["intensity"] = intensity
 	entry["duration"] = duration
@@ -100,6 +108,11 @@ func get_strongest_audible_sound(listener_pos: Vector2, hearing_mult: float = 1.
 
 	var best: Dictionary = {}
 	var best_score: float = -1.0
+	var ear: Vector2 = listener_pos
+	var ear_floor: int = 0
+	if town != null and listener_pos.y >= TownMap.STREET_HEIGHT_PX:
+		ear = town.street_pos(listener_pos)
+		ear_floor = town.floor_of(listener_pos)
 
 	for sound: Dictionary in _active_sounds:
 		var max_dist: float = float(sound["radius"]) * effective_hearing
@@ -111,17 +124,21 @@ func get_strongest_audible_sound(listener_pos: Vector2, hearing_mult: float = 1.
 		if duration <= 0.0 or elapsed >= duration:
 			continue
 
-		var pos: Vector2 = sound["pos"]
-		var dist: float = listener_pos.distance_to(pos)
+		var dist: float = ear.distance_to(sound["street"])
 		if dist > max_dist:
 			continue
+		var floor_at: int = sound["floor"]
+		if floor_at != ear_floor:
+			dist += FLOOR_PX * absi(ear_floor - floor_at)
+			if dist > max_dist:
+				continue
 
 		var intensity: float = float(sound["intensity"])
 		var score: float = intensity * (1.0 - elapsed / duration) * (1.0 - dist / max_dist)
 		if score > best_score:
 			best_score = score
 			best = {
-				"pos": pos,
+				"pos": sound["pos"],
 				"score": score,
 				"kind": sound["kind"],
 			}

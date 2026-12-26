@@ -765,6 +765,20 @@ func put_agent(agent: Agent, pos: Vector2) -> void:
 	agent.floor_offset = pos - street_pos(pos)
 
 
+## True when walking from `from` to `to` means taking a flight of stairs: `to` is a staircase one floor
+## up or down from the one being stood at.
+func is_stair_flight(from: Vector2, to: Vector2) -> bool:
+	var to_floor: int = floor_of(to)
+	var goal: Vector2i = nav_grid.world_to_tile(to)
+	for b: BuildingZone in buildings:
+		if b.floor_count == 1 or to_floor >= b.floor_count or goal != b.stairs[to_floor]:
+			continue
+		for f: int in [to_floor - 1, to_floor + 1]:
+			if f >= 0 and f < b.floor_count and from.distance_to(nav_grid.tile_to_world(b.stairs[f])) <= float(TILE_SIZE):
+				return true
+	return false
+
+
 ## A path that may go up and down stairs. Two points in a row that are a floor apart are a flight of stairs.
 ## On one floor it is the same path nav_grid gives.
 func find_path(from: Vector2, to: Vector2, is_zombie: bool) -> PackedVector2Array:

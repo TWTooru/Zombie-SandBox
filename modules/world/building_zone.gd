@@ -39,7 +39,10 @@ var room_exits: Array[PackedVector2Array] = []
 
 ## True for a spot on any floor of this building.
 func contains(pos: Vector2) -> bool:
-	return floor_at(pos) >= 0
+	if world_rect.has_point(pos):
+		return true
+	# Upstairs rooms are all below the street map; anywhere else there is nothing more to check.
+	return floor_count > 1 and pos.y >= TownMap.STREET_HEIGHT_PX and floor_at(pos) >= 0
 
 
 ## Which floor of this building the spot is on, or -1 if it is not in the building.

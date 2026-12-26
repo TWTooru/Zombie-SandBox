@@ -12,6 +12,9 @@ var path_index: int = 0
 ## The floor they are on, and how far that floor's room is from their building in the street plan.
 var floor_index: int = 0
 var floor_offset: Vector2 = Vector2.ZERO
+## Seconds still to go on a flight of stairs, and where it comes out.
+var climb_left: float = 0.0
+var climb_to: Vector2 = Vector2.ZERO
 ## Seconds left of standing there in shock.
 var frozen_for: float = 0.0
 var current_building: RefCounted = null
@@ -74,6 +77,8 @@ func setup(id: int, initial_role: int, rng: RandomNumberGenerator) -> void:
 	path_index = 0
 	floor_index = 0
 	floor_offset = Vector2.ZERO
+	climb_left = 0.0
+	climb_to = Vector2.ZERO
 	frozen_for = 0.0
 	current_building = null
 	target_building = null
@@ -117,6 +122,11 @@ func street_pos() -> Vector2:
 	return position - floor_offset
 
 
+## On the stairs: deciding nothing and going nowhere until they come out the other end.
+func is_climbing() -> bool:
+	return climb_left > 0.0
+
+
 ## Hands the survivor a loaded weapon; a civilian becomes an armed survivor.
 func arm() -> void:
 	if stats.role == AgentStats.Role.ZOMBIE:
@@ -135,6 +145,7 @@ func smite() -> void:
 	stats.is_converting = false
 	stats.conversion_hours_left = 0.0
 	stats.hp = 0.0
+	climb_left = 0.0
 	_emit_agent_died(&"lightning")
 
 
@@ -155,6 +166,7 @@ func apply_bite_or_damage(damage: float, from_zombie: bool, infection_chance: fl
 			_emit_agent_infected()
 
 	if stats.hp <= 0.0:
+		climb_left = 0.0
 		if stats.role == AgentStats.Role.ZOMBIE:
 			_emit_agent_died(&"killed")
 			return &"dead"
@@ -180,6 +192,7 @@ func tick_conversion(sim_hours_delta: float, spawn_mutation: int, long_term_scal
 	stats.conversion_hours_left -= maxf(sim_hours_delta, 0.0)
 	if stats.conversion_hours_left <= 0.0:
 		stats.role = AgentStats.Role.ZOMBIE
+		climb_left = 0.0
 		stats.is_infected = false
 		stats.is_converting = false
 		stats.conversion_hours_left = 0.0

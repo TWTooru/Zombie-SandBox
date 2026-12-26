@@ -15,7 +15,7 @@ static func decide(agent: Agent, ctx: Dictionary) -> void:
 		return
 	if agent.stats == null:
 		return
-	if agent.stats.role != AgentStats.Role.ZOMBIE or agent.stats.hp <= 0.0:
+	if agent.stats.role != AgentStats.Role.ZOMBIE or agent.stats.hp <= 0.0 or agent.is_climbing():
 		return
 
 	var town: TownMap = ctx.get("town", null) as TownMap
@@ -163,7 +163,7 @@ static func _path_to_cached(agent: Agent, target_pos: Vector2, town: TownMap, st
 		and absi(goal_tile.x - agent.cached_goal_tile.x) + absi(goal_tile.y - agent.cached_goal_tile.y) <= 2
 	):
 		return
-	var computed: PackedVector2Array = town.nav_grid.find_world_path(agent.position, target_pos, true)
+	var computed: PackedVector2Array = town.find_path(agent.position, target_pos, true)
 	if computed.is_empty():
 		computed = _fallback_door_path(agent.position, target_pos, town)
 	if computed.is_empty():
@@ -182,12 +182,12 @@ static func _fallback_door_path(from_pos: Vector2, target_pos: Vector2, town: To
 	for b: BuildingZone in town.buildings:
 		if b.is_breached():
 			continue
-		if b.world_rect.has_point(target_pos) and not b.world_rect.has_point(from_pos):
+		if b.contains(target_pos) and not b.contains(from_pos):
 			var outside_door: Vector2 = b.get_outside_door_world_pos(TownMap.TILE_SIZE)
-			var p_out: PackedVector2Array = town.nav_grid.find_world_path(from_pos, outside_door, true)
+			var p_out: PackedVector2Array = town.find_path(from_pos, outside_door, true)
 			return p_out if not p_out.is_empty() else PackedVector2Array([outside_door])
-		if b.world_rect.has_point(from_pos) and not b.world_rect.has_point(target_pos):
+		if b.contains(from_pos) and not b.contains(target_pos):
 			var inside_door: Vector2 = b.get_inside_door_world_pos(TownMap.TILE_SIZE)
-			var p_in: PackedVector2Array = town.nav_grid.find_world_path(from_pos, inside_door, true)
+			var p_in: PackedVector2Array = town.find_path(from_pos, inside_door, true)
 			return p_in if not p_in.is_empty() else PackedVector2Array([inside_door])
 	return PackedVector2Array()

@@ -348,7 +348,7 @@ static func _can_lodge(agent: Agent, life: TownLife, building: BuildingZone) -> 
 
 static func _find_lodging(agent: Agent, life: TownLife, town: TownMap) -> BuildingZone:
 	var home: BuildingZone = agent.home
-	if home != null and (home.world_rect.has_point(agent.position) or agent.position.distance_to(home.door_world_pos) <= LifeRules.NEAR_PX):
+	if home != null and (home.contains(agent.position) or agent.position.distance_to(home.door_world_pos) <= LifeRules.NEAR_PX):
 		if _can_lodge(agent, life, home):
 			return home
 	var best: BuildingZone = null
@@ -368,7 +368,7 @@ static func _enter(agent: Agent, building: BuildingZone, town: TownMap, state: S
 		return true
 	if building.is_breached():
 		return false
-	var past_door: bool = building.world_rect.has_point(agent.position) \
+	var past_door: bool = building.contains(agent.position) \
 		and town.nav_grid.world_to_tile(agent.position) != building.door_tile
 	if past_door:
 		if not building.enter(agent):
@@ -398,7 +398,7 @@ static func _walk_to(agent: Agent, town: TownMap, goal: Vector2, state: StringNa
 	agent.stats.state_name = state
 	if not agent.path.is_empty() and agent.path_index < agent.path.size() and agent.path[agent.path.size() - 1].distance_to(goal) <= 1.0:
 		return
-	agent.path = town.nav_grid.find_world_path(agent.position, goal, false)
+	agent.path = town.find_path(agent.position, goal, false)
 	agent.path_index = 0
 
 

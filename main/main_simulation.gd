@@ -99,7 +99,7 @@ func observe_at(world_pos: Vector2) -> void:
 	if agent != null:
 		return
 	for building: BuildingZone in town_map.buildings:
-		if building.world_rect.has_point(world_pos):
+		if building.contains(world_pos):
 			inspector_and_log.inspect_building(building)
 			return
 
@@ -204,6 +204,7 @@ func _build_subtree() -> void:
 
 	sound_manager = SoundManager.new()
 	sound_manager.name = "SoundManager"
+	sound_manager.town = town_map
 	add_child(sound_manager)
 
 	sound_wave_renderer = SoundWaveRenderer.new()
@@ -675,10 +676,10 @@ func _register_indoor_spawn(agent: Agent, building_hint: BuildingZone) -> void:
 	var building: BuildingZone = building_hint
 	if building == null and town_map != null:
 		for b: BuildingZone in town_map.buildings:
-			if b != null and b.world_rect.has_point(agent.position):
+			if b != null and b.contains(agent.position):
 				building = b
 				break
-	if building != null and building.world_rect.has_point(agent.position) and building.enter(agent):
+	if building != null and building.contains(agent.position) and building.enter(agent):
 		agent.current_building = building
 		agent.stats.state_name = &"SHELTERED"
 
@@ -686,7 +687,7 @@ func _register_indoor_spawn(agent: Agent, building_hint: BuildingZone) -> void:
 func _spawn_single_agent(agent_id: int, role: int, world_pos: Vector2, bus: SimEventsBus) -> Agent:
 	var agent := Agent.new()
 	agent.setup(agent_id, role, _rng)
-	agent.position = world_pos
+	town_map.put_agent(agent, world_pos)
 	_agents_container.add_child(agent)
 	agents.append(agent)
 	spatial_grid.insert(agent, world_pos)

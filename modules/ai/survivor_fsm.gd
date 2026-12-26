@@ -42,7 +42,8 @@ static func decide(agent: Agent, ctx: Dictionary) -> void:
 		return
 	if agent.stats == null:
 		return
-	if agent.stats.role == AgentStats.Role.ZOMBIE or agent.stats.is_converting or agent.stats.hp <= 0.0:
+	if agent.stats.role == AgentStats.Role.ZOMBIE or agent.stats.is_converting or agent.stats.hp <= 0.0 \
+			or agent.is_climbing():
 		return
 
 	_decide_survivor(agent, ctx)
@@ -96,7 +97,7 @@ static func _decide_survivor(agent: Agent, ctx: Dictionary) -> void:
 			zombies_within_48 += 1
 		if d_sq <= COMBAT_RANGE_PX * COMBAT_RANGE_PX:
 			zombies_within_140 += 1
-		if active_building != null and (z.current_building == active_building or active_building.world_rect.has_point(z.position)):
+		if active_building != null and (z.current_building == active_building or active_building.contains(z.position)):
 			zombie_inside_shelter = true
 
 	# Someone trading blows neither reloads nor goes after a crate; only zombies break that off.
@@ -210,7 +211,7 @@ static func _fetch_supplies(agent: Agent, town: TownMap, supplies: SupplyManager
 	if need_path:
 		if town == null:
 			return false
-		var path: PackedVector2Array = town.nav_grid.find_world_path(agent.position, drop.position, false)
+		var path: PackedVector2Array = town.find_path(agent.position, drop.position, false)
 		if path.is_empty():
 			return false
 		agent.path = path
@@ -301,10 +302,12 @@ static func _find_safe_shelter_from_zombies(
 
 
 static func _building_contains_zombie(building: BuildingZone, visible_zombies: Array[Agent]) -> bool:
+	# Asked for every building on every door search, so the street case is answered without a call.
+	var tall: bool = building.floor_count > 1
 	for z: Agent in visible_zombies:
 		if not _is_living_zombie(z):
 			continue
-		if z.current_building == building or building.world_rect.has_point(z.position):
+		if z.current_building == building or building.world_rect.has_point(z.position) or (tall and building.contains(z.position)):
 			return true
 	return false
 
@@ -416,7 +419,7 @@ static func _flee_to_shelter(
 	var door_filter := func(b: BuildingZone) -> bool:
 		if b in rejected:
 			return false
-		return b.world_rect.has_point(agent.position) or is_door_reachable_first(agent, b, threats, is_night, zombie_speed_mult)
+		return b.contains(agent.position) or is_door_reachable_first(agent, b, threats, is_night, zombie_speed_mult)
 
 	# Every way to another building starts at this door: when it is blocked there is no point looking for one.
 	var room: BuildingZone = _building_at(town, agent.position, excluded_building)
@@ -430,7 +433,7 @@ static func _flee_to_shelter(
 		if shelter == null:
 			break
 		var past_door: bool = (
-			shelter.world_rect.has_point(agent.position)
+			shelter.contains(agent.position)
 			and town.nav_grid.world_to_tile(agent.position) != shelter.door_tile
 		)
 		if past_door and shelter.enter(agent):
@@ -442,7 +445,7 @@ static func _flee_to_shelter(
 			return
 
 		# Keep to the path already chosen while it still leads there safely.
-		if agent.path_index < agent.path.size() and shelter.world_rect.has_point(agent.path[agent.path.size() - 1]) \
+		if agent.path_index < agent.path.size() and shelter.contains(agent.path[agent.path.size() - 1]) \
 				and is_route_safe(agent, agent.path, agent.path_index, threats, is_night, zombie_speed_mult):
 			agent.target_building = shelter
 			return
@@ -468,8 +471,9 @@ static func _flee_to_shelter(
 
 ## A path that does not start by going back to the middle of the tile the runner is already on.
 static func _escape_path(town: TownMap, from: Vector2, to: Vector2) -> PackedVector2Array:
-	var path: PackedVector2Array = town.nav_grid.find_world_path(from, to, false)
-	if path.size() >= 2 and (path[0] - from).dot(path[1] - path[0]) < 0.0:
+	var path: PackedVector2Array = town.find_path(from, to, false)
+	# (Not when the next point is a flight up or down: then the first one is the foot of the stairs.)
+	if path.size() >= 2 and town.floor_of(path[1]) == town.floor_of(path[0]) and (path[0] - from).dot(path[1] - path[0]) < 0.0:
 		path.remove_at(0)
 	return path
 
@@ -586,7 +590,7 @@ static func _flee_outdoors_away_from_threat(
 	if agent.path.is_empty() or agent.path_index >= agent.path.size():
 		var r: RandomNumberGenerator = rng if rng != null else RandomNumberGenerator.new()
 		var open_dest: Vector2 = town.random_road_or_open_pos(r)
-		var open_path: PackedVector2Array = town.nav_grid.find_world_path(agent.position, open_dest, false)
+		var open_path: PackedVector2Array = town.find_path(agent.position, open_dest, false)
 		if not open_path.is_empty():
 			agent.path = open_path
 			agent.path_index = 0
@@ -594,10 +598,11 @@ static func _flee_outdoors_away_from_threat(
 
 ## The building this spot is in, trying `likely` first; null outdoors.
 static func _building_at(town: TownMap, pos: Vector2, likely: BuildingZone) -> BuildingZone:
-	if likely != null and likely.world_rect.has_point(pos):
+	if likely != null and likely.contains(pos):
 		return likely
+	var street: bool = pos.y < TownMap.STREET_HEIGHT_PX
 	for b: BuildingZone in town.buildings:
-		if b != null and b.world_rect.has_point(pos):
+		if b != null and (b.world_rect.has_point(pos) if street else b.contains(pos)):
 			return b
 	return null
 
@@ -605,7 +610,7 @@ static func _building_at(town: TownMap, pos: Vector2, likely: BuildingZone) -> B
 ## From where they stand to the street outside the door.
 static func _way_out(agent: Agent, town: TownMap, building: BuildingZone) -> PackedVector2Array:
 	var exit_pos: Vector2 = town.nav_grid.tile_to_world(building.get_outside_door_tile())
-	var path: PackedVector2Array = town.nav_grid.find_world_path(agent.position, exit_pos, false)
+	var path: PackedVector2Array = town.find_path(agent.position, exit_pos, false)
 	return path if not path.is_empty() else PackedVector2Array([building.door_world_pos, exit_pos])
 
 
@@ -616,7 +621,7 @@ static func _ways_by_corners(agent: Agent, town: TownMap, building: BuildingZone
 		for corner: Vector2 in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1)]:
 			var spot: Vector2 = room.position + room.size * corner
 			building.room_spots.append(spot)
-			building.room_exits.append(town.nav_grid.find_world_path(spot, exit_pos, false))
+			building.room_exits.append(town.find_path(spot, exit_pos, false))
 	var ways: Array[PackedVector2Array] = []
 	for i: int in range(building.room_spots.size()):
 		if building.room_spots[i].distance_to(agent.position) <= TownMap.TILE_SIZE:
@@ -780,7 +785,7 @@ static func _pick_wander_path(
 				best_dist_sq = d_sq
 				best_ally = ally
 		if best_ally != null:
-			var ally_path: PackedVector2Array = town.nav_grid.find_world_path(agent.position, best_ally.position, false)
+			var ally_path: PackedVector2Array = town.find_path(agent.position, best_ally.position, false)
 			if not ally_path.is_empty():
 				agent.path = ally_path
 				agent.path_index = 0
@@ -788,7 +793,7 @@ static func _pick_wander_path(
 
 	var r: RandomNumberGenerator = rng if rng != null else RandomNumberGenerator.new()
 	var dest: Vector2 = town.random_nearby_walkable_pos(agent.position, 512.0 if r.randf() < 0.85 else 1100.0, r)
-	var roam_path: PackedVector2Array = town.nav_grid.find_world_path(agent.position, dest, false)
+	var roam_path: PackedVector2Array = town.find_path(agent.position, dest, false)
 	if not roam_path.is_empty():
 		agent.path = roam_path
 		agent.path_index = 0

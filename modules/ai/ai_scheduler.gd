@@ -13,6 +13,8 @@ const MAX_STEP_PX: float = 8.0
 const WAYPOINT_REACH_PX: float = 1.5
 const SEPARATION_RADIUS_PX: float = 10.0
 const ARMORY_RELOAD_PER_HOUR: float = 2.0
+## Going one floor up or down, at 1x speed.
+const STAIR_SECONDS: float = 1.5
 
 var _agents: Array[Agent] = []
 var _buckets: Array[Array] = []
@@ -122,6 +124,10 @@ func step_simulation(sim_seconds_delta: float, sim_hours_delta: float, ctx: Dict
 		if not is_instance_valid(agent) or agent.stats == null:
 			continue
 		if agent.stats.hp <= 0.0 or agent.stats.is_converting:
+			continue
+		# (The hot loop reads climb_left itself rather than pay for a call per agent per frame.)
+		if agent.climb_left > 0.0:
+			_climb(agent, dt_sec, town, grid)
 			continue
 		if agent.stats.state_name == &"SHELTERED" or agent.stats.state_name == &"BITE_INFECT" or agent.stats.state_name == &"ATTACK_DOOR" \
 				or agent.stats.state_name == &"FIGHT":
@@ -247,6 +253,18 @@ func _must_look_again(agent: Agent, ctx: Dictionary) -> bool:
 		cfg.zombie_speed_multiplier if cfg != null else 1.0)
 
 
+## Time on the stairs; at the end of it they are on the next floor, past that point of their path.
+func _climb(agent: Agent, dt_sec: float, town: TownMap, grid: SpatialGrid) -> void:
+	agent.climb_left = maxf(0.0, agent.climb_left - dt_sec)
+	if agent.is_climbing() or town == null:
+		return
+	town.put_agent(agent, agent.climb_to)
+	if grid != null:
+		grid.move(agent, agent.position)
+	if agent.path_index < agent.path.size() and agent.path[agent.path_index] == agent.climb_to:
+		agent.path_index += 1
+
+
 func _move_agent_substepped(agent: Agent, total_dist: float, town: TownMap, grid: SpatialGrid) -> void:
 	var is_zombie: bool = agent.stats.role == AgentStats.Role.ZOMBIE
 	var steps: int = maxi(1, ceili(total_dist / MAX_STEP_PX))
@@ -260,6 +278,12 @@ func _move_agent_substepped(agent: Agent, total_dist: float, town: TownMap, grid
 			break
 
 		var wp: Vector2 = agent.path[agent.path_index]
+		# Upstairs is all below the street map, so someone walking the street skips the question.
+		if town != null and (agent.floor_index > 0 or wp.y >= TownMap.STREET_HEIGHT_PX) \
+				and town.floor_of(wp) != agent.floor_index and town.is_stair_flight(agent.position, wp):
+			agent.climb_left = STAIR_SECONDS
+			agent.climb_to = wp
+			break
 		var to_wp: Vector2 = wp - agent.position
 		var dist: float = to_wp.length()
 		if dist <= 0.001:
@@ -295,10 +319,10 @@ func _move_agent_substepped(agent: Agent, total_dist: float, town: TownMap, grid
 		if shelter != null and is_instance_valid(shelter) and not shelter.is_breached() and shelter.can_enter():
 			var targeting_shelter: bool = (
 				not agent.path.is_empty()
-				and shelter.world_rect.has_point(agent.path[agent.path.size() - 1])
+				and shelter.contains(agent.path[agent.path.size() - 1])
 			)
 			var past_door: bool = (
-				shelter.world_rect.has_point(agent.position)
+				shelter.contains(agent.position)
 				and town.nav_grid.world_to_tile(agent.position) != shelter.door_tile
 			)
 			if targeting_shelter and past_door and shelter.enter(agent):
