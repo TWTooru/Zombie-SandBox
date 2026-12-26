@@ -73,6 +73,11 @@ func damage_door(amount: float) -> bool:
 	return is_breached()
 
 
+## Restores the door to full strength, closing a breach.
+func repair_door() -> void:
+	door_hp = max_door_hp
+
+
 ## Returns the tile immediately outside the door based on door_outward.
 func get_outside_door_tile() -> Vector2i:
 	return door_tile + door_outward

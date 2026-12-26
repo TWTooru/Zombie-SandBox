@@ -8,9 +8,16 @@ const SUITES: Array[String] = [
 	"res://tests/test_sound.gd",
 	"res://tests/test_agents.gd",
 	"res://tests/test_ai.gd",
+	"res://tests/test_flee.gd",
 	"res://tests/test_timeline.gd",
 	"res://tests/test_camera.gd",
 	"res://tests/test_ui.gd",
+	"res://tests/test_life.gd",
+	"res://tests/test_life_fsm.gd",
+	"res://tests/test_hearts.gd",
+	"res://tests/test_raids.gd",
+	"res://tests/test_supplies.gd",
+	"res://tests/test_god.gd",
 	"res://tests/test_integration.gd",
 ]
 

@@ -10,7 +10,7 @@ func run(runner: Node) -> bool:
 	runner.assert_true(theme != null, "dark theme builds cleanly")
 	runner.assert_true(theme.default_font != null, "embedded Traditional Chinese font loads into Theme")
 
-	var required_ui_sample := "白天夜晚暫停重開參數面板人口曲線圖事件日誌個體觀察卡武裝倖存者狂奔種重甲巨屍累積死亡剩餘：（）「」【】、，。！？％＋－×÷0123456789AZaz"
+	var required_ui_sample := "白天夜晚暫停重開參數面板人口曲線圖事件日誌個體觀察卡武裝倖存者狂奔種重甲巨屍累積死亡剩餘：（）「」【】、，。！？％＋－×÷0123456789AZaz中央醫院公車總站市區警局南區軍械庫大型量販超市高牆監獄偏遠農場北側大橋南側大橋隨機地點"
 	var all_chars_present := true
 	for i: int in range(required_ui_sample.length()):
 		var cp: int = required_ui_sample.unicode_at(i)
@@ -18,6 +18,7 @@ func run(runner: Node) -> bool:
 			all_chars_present = false
 			break
 	runner.assert_true(all_chars_present, "embedded font covers representative Traditional Chinese and UI punctuation glyphs")
+	runner.assert_eq(_missing_font_chars(theme.default_font), "", "embedded font covers every non-ASCII char in main/ and modules/")
 
 	var chart := PopulationChart.new()
 	chart.record_sample(1.0, 249, 1)
@@ -34,6 +35,13 @@ func run(runner: Node) -> bool:
 	runner.assert_true(hud.get_outcome_text().contains("42"), "HUD displays outcome summary")
 	hud.hide_outcome_banner()
 	runner.assert_eq(hud.get_outcome_text(), "", "hide_outcome_banner clears outcome text")
+
+	hud.theme = theme
+	hud.update_status("Day 031 14:00", false, 1000, 500, 1000, 9999, 6.4)
+	runner.assert_true(hud._counts_label.text.contains("存糧 6 天"), "HUD shows days of food")
+	runner.assert_true(hud.get_combined_minimum_size().x <= 1264.0, "HUD shows days of food: the top row still fits (%d)" % hud.get_combined_minimum_size().x)
+	hud.update_status("Day 031 14:00", false, 0, 0, 0, 0)
+	runner.assert_true(not hud._counts_label.text.contains("存糧"), "HUD hides days of food when unknown")
 
 	# Verify TopBarHUD speed & reset interactions with SimConfig / SimEvents
 	var speed_events: Array[float] = []
@@ -88,6 +96,19 @@ func run(runner: Node) -> bool:
 	drawer._spawn_option.item_selected.emit(1)
 	runner.assert_eq(SimConfig.patient_zero_spawn, SimConfigNode.SpawnMode.RANDOM, "ParamDrawer updates patient_zero_spawn")
 
+	runner.assert_eq(drawer._pop_slider.max_value, 1000.0, "population slider goes up to 1000")
+	drawer._pop_slider.value = 750.0
+	runner.assert_eq(SimConfig.initial_population, 750, "ParamDrawer can request 750 people")
+	var hub_index: int = drawer._spawn_option.get_item_index(SimConfigNode.SpawnMode.TRANSIT_HUB)
+	runner.assert_true(hub_index >= 0, "spawn option offers the transit hub")
+	if hub_index >= 0:
+		drawer._spawn_option.select(hub_index)
+		drawer._spawn_option.item_selected.emit(hub_index)
+		runner.assert_eq(SimConfig.patient_zero_spawn, SimConfigNode.SpawnMode.TRANSIT_HUB, "ParamDrawer selects TRANSIT_HUB")
+		drawer._spawn_option.select(0)
+		drawer.sync_from_config()
+		runner.assert_eq(drawer._spawn_option.get_selected_id(), SimConfigNode.SpawnMode.TRANSIT_HUB, "ParamDrawer syncs TRANSIT_HUB back")
+
 	SimConfig.reset_to_defaults()
 	drawer.sync_from_config()
 	runner.assert_eq(int(drawer._pop_slider.value), SimConfigNode.DEFAULT_INITIAL_POPULATION, "ParamDrawer syncs back from SimConfig")
@@ -129,9 +150,72 @@ func run(runner: Node) -> bool:
 	panel.refresh_inspected_agent() # must not error after agent freed!
 	runner.assert_true(not panel.get_inspector_title().contains("#017"), "inspector clears freed agent safely")
 
+	panel.upsert_log("k", "a")
+	panel.upsert_log("k", "b")
+	runner.assert_eq(panel.get_log_count(), 1, "upsert_log rewrites the line with the same key")
+	runner.assert_true(panel._log_text.text == "b", "upsert_log shows the newest wording")
+	panel.append_log("c")
+	panel.upsert_log("k", "d")
+	runner.assert_eq(panel._log_text.text, "d\nc", "upsert_log rewrites in place among other lines")
+	panel.clear_log()
+	panel.upsert_log("k", "e")
+	runner.assert_eq(panel.get_log_count(), 1, "clear_log forgets keys")
+
+	_test_god_toolbar(runner, theme)
+
 	chart.free()
 	hud.free()
 	drawer.free()
 	panel.free()
 	SimConfig.reset_to_defaults()
 	return true
+
+
+func _test_god_toolbar(runner: Node, theme: Theme) -> void:
+	var toolbar := GodToolbar.new()
+	toolbar.theme = theme
+	runner.add_child(toolbar)
+	var labels: Array[String] = []
+	for node: Node in toolbar.find_children("*", "Button", true, false):
+		labels.append((node as Button).text)
+	runner.assert_eq(labels, ["觀察", "聲響", "落雷", "武器", "醫藥", "送人", "感染", "修門", "破門"] as Array[String], "toolbar has the nine tools in key order")
+	runner.assert_eq(toolbar.selected, GodPowers.Power.OBSERVE, "toolbar starts on observe")
+	runner.assert_eq(toolbar.mouse_filter, Control.MOUSE_FILTER_STOP, "GodToolbar blocks click-through")
+	runner.assert_true(toolbar.get_combined_minimum_size().x <= 700.0, "toolbar fits between the side panels")
+
+	var picks: Array[int] = []
+	toolbar.power_selected.connect(func(power: int) -> void: picks.append(power))
+	var lightning := toolbar.find_children("*", "Button", true, false)[GodPowers.Power.LIGHTNING] as Button
+	lightning.pressed.emit()
+	runner.assert_eq(toolbar.selected, GodPowers.Power.LIGHTNING, "clicking a button selects its tool")
+	runner.assert_eq(picks, [GodPowers.Power.LIGHTNING] as Array[int], "selection is announced")
+	runner.assert_true(lightning.button_pressed, "the selected tool stays pressed")
+	toolbar.free()
+
+	var cursor := GodCursor.new()
+	runner.add_child(cursor)
+	runner.assert_true(not cursor.visible, "cursor starts hidden")
+	cursor.show_target(GodPowers.Power.LIGHTNING, {"valid": true, "pos": Vector2(40, 40), "radius": 48.0, "agent": null, "building": null})
+	runner.assert_true(cursor.visible, "cursor shows a target")
+	cursor.hide_target()
+	runner.assert_true(not cursor.visible, "cursor hides")
+	cursor.free()
+
+
+## Returns every non-ASCII char used by any .gd under main/ and modules/ that the font cannot draw.
+func _missing_font_chars(font: Font) -> String:
+	var missing: Dictionary = {}
+	var pending: Array[String] = ["res://main", "res://modules"]
+	while not pending.is_empty():
+		var dir_path: String = pending.pop_back()
+		for sub: String in DirAccess.get_directories_at(dir_path):
+			pending.append(dir_path.path_join(sub))
+		for file_name: String in DirAccess.get_files_at(dir_path):
+			if not file_name.ends_with(".gd"):
+				continue
+			var text := FileAccess.get_file_as_string(dir_path.path_join(file_name))
+			for i: int in range(text.length()):
+				var cp := text.unicode_at(i)
+				if cp >= 0x80 and not font.has_char(cp):
+					missing[String.chr(cp)] = true
+	return "".join(PackedStringArray(missing.keys()))

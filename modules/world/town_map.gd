@@ -67,7 +67,10 @@ const SOUTH_BRIDGE_Y: Vector2i = Vector2i(128, 131)
 const RURAL_ROAD_X: Vector2i = Vector2i(215, 216)
 const RURAL_ROAD_Y: Vector2i = Vector2i(24, 156)
 
+signal door_repaired(building: BuildingZone)
+
 var buildings: Array[BuildingZone] = []
+var farmland_rect: Rect2i = Rect2i()
 var landmarks: Array[Dictionary] = []
 var nav_grid: NavigationGrid = NavigationGrid.new()
 var tile_layer: TileMapLayer = null
@@ -395,7 +398,7 @@ func _place_house(
 	var door_hp: float = float(rng.randi_range(160, 220))
 	var max_occ: int = rng.randi_range(16, 26)
 	return _place_building(
-		tile_kinds, building_id, "House #%02d" % house_num,
+		tile_kinds, building_id, "民宅 %02d" % house_num,
 		BuildingZone.BuildingType.HOUSE, rect, door_hp, max_occ, door_outward, rng
 	)
 
@@ -411,7 +414,7 @@ func _populate_east_shore(
 	var farm_in_north: bool = rng.randi_range(0, 1) == 0
 
 	var farm_rect := Rect2i(226, 22 if farm_in_north else 136, 26, 18)
-	var farmland_rect := Rect2i(221, 14 if farm_in_north else 126, 38, 42)
+	farmland_rect = Rect2i(221, 14 if farm_in_north else 126, 38, 42)
 	_paint_farmland_on_grass(tile_kinds, farmland_rect)
 	var farm := _place_building(
 		tile_kinds, next_id, "偏遠農場",
@@ -429,7 +432,7 @@ func _populate_east_shore(
 		var hh: int = rng.randi_range(11, 12)
 		var rect := Rect2i(slot.x, slot.y, hw, hh)
 		var rural_house := _place_building(
-			tile_kinds, next_id, "House #%02d" % house_num,
+			tile_kinds, next_id, "民宅 %02d" % house_num,
 			BuildingZone.BuildingType.HOUSE, rect,
 			float(rng.randi_range(160, 220)), rng.randi_range(16, 24), Vector2i(0, 1), rng
 		)
@@ -766,7 +769,7 @@ func get_buildings_by_type(btype: int) -> Array[BuildingZone]:
 
 
 ## Damages a building's door; unlocks zombie pathing and emits SimEvents.building_breached on breach.
-func damage_building_door(building: BuildingZone, amount: float) -> bool:
+func damage_building_door(building: BuildingZone, amount: float, cause: StringName = &"zombies") -> bool:
 	if building == null:
 		return false
 	var just_breached: bool = building.damage_door(amount)
@@ -775,8 +778,38 @@ func damage_building_door(building: BuildingZone, amount: float) -> bool:
 		if tile_layer != null:
 			tile_layer.set_cell(building.door_tile, 0, _atlas_coords(TILE_DOOR_BROKEN))
 		if SimEvents != null:
-			SimEvents.building_breached.emit(building.building_id, building.building_name)
+			SimEvents.building_breached.emit(building.building_id, building.building_name, cause)
 	return just_breached
+
+
+## Restores a building's door and locks it against zombie pathing again.
+func repair_building_door(building: BuildingZone) -> void:
+	if building == null:
+		return
+	building.repair_door()
+	nav_grid.set_door(building.door_tile, true)
+	if tile_layer != null:
+		tile_layer.set_cell(building.door_tile, 0, _atlas_coords(TILE_DOOR_CLOSED))
+	door_repaired.emit(building)
+
+
+## Returns the name of the building or bridge closest to world_pos.
+func nearest_place_name(world_pos: Vector2) -> String:
+	var best_name: String = ""
+	var best_dist: float = INF
+	for b: BuildingZone in buildings:
+		var d: float = world_pos.distance_squared_to(world_pos.clamp(b.world_rect.position, b.world_rect.end))
+		if d < best_dist:
+			best_dist = d
+			best_name = b.building_name
+	for landmark: Dictionary in landmarks:
+		if landmark["kind"] != &"bridge":
+			continue
+		var d: float = world_pos.distance_squared_to(landmark["pos"])
+		if d < best_dist:
+			best_dist = d
+			best_name = landmark["name"]
+	return best_name
 
 
 ## Returns a random walkable road or open grass/bridge/farmland world position.

@@ -3,6 +3,8 @@ extends RefCounted
 
 func run(runner: Node) -> bool:
 	var cam := ObserverCamera.new()
+	runner.assert_true(is_equal_approx(ObserverCamera.MIN_ZOOM, 0.20), "camera can zoom out to 0.20x")
+	runner.assert_eq(cam.world_bounds, Rect2(0.0, 0.0, 4224.0, 2880.0), "camera defaults to the regional map bounds")
 	cam.set_zoom_level(99.0)
 	runner.assert_true(is_equal_approx(cam.zoom.x, ObserverCamera.MAX_ZOOM), "camera clamps max zoom")
 	cam.set_zoom_level(0.05)
@@ -47,9 +49,9 @@ func run(runner: Node) -> bool:
 	runner.assert_eq(cam.followed_agent, null, "clear_follow releases followed agent")
 
 	# World bounds clamping
-	cam.world_bounds = Rect2(0.0, 0.0, 1408.0, 960.0)
+	cam.world_bounds = Rect2(0.0, 0.0, 4224.0, 2880.0)
 	cam.pan_by_screen_delta(Vector2(10000.0, 10000.0))
-	runner.assert_eq(cam.position, Vector2(1408.0, 960.0), "camera clamps to world_bounds max")
+	runner.assert_eq(cam.position, Vector2(4224.0, 2880.0), "camera clamps to world_bounds max")
 	cam.pan_by_screen_delta(Vector2(-10000.0, -10000.0))
 	runner.assert_eq(cam.position, Vector2(0.0, 0.0), "camera clamps to world_bounds min")
 
@@ -136,6 +138,10 @@ func run(runner: Node) -> bool:
 	overlay.queue_redraw()
 	await runner.get_tree().process_frame
 	runner.assert_eq(overlay.selected_agent, null, "DebugOverlay clears freed selected_agent safely")
+
+	overlay.town_map = null
+	overlay.queue_redraw()
+	await runner.get_tree().process_frame
 
 	overlay.show_overlay = false
 	overlay.queue_redraw()

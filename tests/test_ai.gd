@@ -250,6 +250,9 @@ func run(runner: Node) -> bool:
 	outdoor_armed.stats.nerve = 0.95
 	outdoor_armed.position = occ_house.get_outside_door_world_pos(TownMap.TILE_SIZE)
 	grid.insert(outdoor_armed, outdoor_armed.position)
+	# Zombies left wandering by earlier scenes are not part of this one.
+	for stray: Node2D in grid.query_radius(outdoor_armed.position, 400.0, AgentStats.Role.ZOMBIE):
+		grid.remove(stray)
 
 	var indoor_z := Agent.new()
 	indoor_z.setup(18, AgentStats.Role.ZOMBIE, rng)
@@ -305,7 +308,7 @@ func run(runner: Node) -> bool:
 	if west_building != null:
 		evac_civ.position = west_building.get_inside_door_world_pos(TownMap.TILE_SIZE)
 		threat_z.position = west_building.world_rect.get_center()
-		SurvivorFSM._flee_outdoors_away_from_threat(evac_civ, town, threat_z, west_building, rng)
+		SurvivorFSM._flee_outdoors_away_from_threat(evac_civ, town, [threat_z] as Array[Agent], west_building, rng)
 		runner.assert_true(not evac_civ.path.is_empty(), "west-door evacuation assigns a path")
 		if not evac_civ.path.is_empty():
 			var evac_end_tile: Vector2i = town.nav_grid.world_to_tile(evac_civ.path[evac_civ.path.size() - 1])

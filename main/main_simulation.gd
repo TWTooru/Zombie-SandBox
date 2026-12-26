@@ -3,7 +3,8 @@ extends Node2D
 
 ## Main simulation scene controller assembling world, sound, agents, AI, timeline, camera, and UI.
 
-const PICK_RADIUS_PX: float = 14.0
+const PICK_RADIUS_SCREEN_PX: float = 14.0
+const MIN_PICK_RADIUS_PX: float = 8.0
 const CHART_SAMPLE_INTERVAL_HOURS: int = 4
 
 var town_map: TownMap = null
@@ -11,6 +12,10 @@ var spatial_grid: SpatialGrid = null
 var sound_manager: SoundManager = null
 var sound_wave_renderer: SoundWaveRenderer = null
 var ai_scheduler: AIScheduler = null
+var supply_manager: SupplyManager = null
+var god_powers: GodPowers = null
+var god_toolbar: GodToolbar = null
+var god_cursor: GodCursor = null
 var clock: SimulationClock = null
 var day_night_cycle: DayNightCycle = null
 var evolution_manager: EvolutionManager = null
@@ -22,11 +27,13 @@ var hud: TopBarHUD = null
 var param_drawer: ParamDrawer = null
 var inspector_and_log: InspectorAndLog = null
 var dead_count: int = 0
+var town_life: TownLife = null
 
 var _agents_container: Node2D = null
 var _ui_layer: CanvasLayer = null
 var _ui_root: Control = null
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var _next_agent_id: int = 1
 var _tileset_texture: Texture2D = null
 var _built: bool = false
 var _signals_connected: bool = false
@@ -47,19 +54,119 @@ func _exit_tree() -> void:
 
 func _process(delta: float) -> void:
 	step_frame(minf(delta, 0.1))
+	_update_god_cursor()
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
-			var picked: Agent = pick_agent_at_world_pos(get_global_mouse_position())
-			var bus := _get_sim_events()
-			if bus != null:
-				bus.agent_selected.emit(picked)
-			var vp := get_viewport()
-			if vp != null:
-				vp.set_input_as_handled()
+			if god_toolbar.selected == GodPowers.Power.OBSERVE:
+				observe_at(get_global_mouse_position())
+			else:
+				cast_at(get_global_mouse_position())
+			_mark_input_handled()
+	elif event is InputEventKey and event.is_pressed() and not event.is_echo():
+		var keycode: Key = (event as InputEventKey).keycode
+		if keycode >= KEY_1 and keycode <= KEY_9:
+			god_toolbar.select(keycode - KEY_1)
+			_mark_input_handled()
+		elif keycode == KEY_ESCAPE:
+			god_toolbar.select(GodPowers.Power.OBSERVE)
+			_mark_input_handled()
+
+
+## Looks at whoever is there, or failing that at the building around that spot.
+func observe_at(world_pos: Vector2) -> void:
+	var agent: Agent = pick_agent_at_world_pos(world_pos)
+	var bus := _get_sim_events()
+	if bus != null:
+		bus.agent_selected.emit(agent)
+	if agent != null:
+		return
+	for building: BuildingZone in town_map.buildings:
+		if building.world_rect.has_point(world_pos):
+			inspector_and_log.inspect_building(building)
+			return
+
+
+## Uses the selected god power at world_pos; works whether or not the simulation is paused.
+func cast_at(world_pos: Vector2) -> void:
+	var power: int = god_toolbar.selected
+	if power == GodPowers.Power.OBSERVE:
+		return
+	var time_text: String = clock.get_formatted_time()
+	var result: Dictionary = god_powers.cast(power, world_pos, get_pick_radius(), _get_sim_config(), time_text, _rng)
+	_remove_dead(ai_scheduler.collect_dead(spatial_grid))
+	if not String(result["text"]).is_empty():
+		inspector_and_log.upsert_log(result["log_key"], "[%s] %s" % [time_text, result["text"]])
+	_update_hud(get_population_counts(), DayNightCycle.is_night_hour(clock.current_hour))
+
+
+## World-space click tolerance: a fixed size on screen, never tighter than half a sprite.
+func get_pick_radius() -> float:
+	return maxf(MIN_PICK_RADIUS_PX, PICK_RADIUS_SCREEN_PX / maxf(camera.zoom.x, 0.001))
+
+
+func _update_god_cursor() -> void:
+	var power: int = god_toolbar.selected
+	var vp := get_viewport()
+	if power == GodPowers.Power.OBSERVE or vp == null or vp.gui_get_hovered_control() != null:
+		god_cursor.hide_target()
+		return
+	god_cursor.show_target(power, god_powers.resolve_target(power, get_global_mouse_position(), get_pick_radius(), _get_sim_config()))
+
+
+func _mark_input_handled() -> void:
+	var vp := get_viewport()
+	if vp != null:
+		vp.set_input_as_handled()
+
+
+func _spawn_survivor(world_pos: Vector2, role: int) -> Agent:
+	var agent := _spawn_single_agent(_next_agent_id, role, world_pos, _get_sim_events())
+	_next_agent_id += 1
+	_register_indoor_spawn(agent, null)
+	return agent
+
+
+## Everyone still on the field: the living, the turning, and the dead who walk.
+func _count_population() -> int:
+	var counts: Dictionary = get_population_counts()
+	return int(counts["humans"]) + int(counts["zombies"]) + int(counts["converting"])
+
+
+func _remove_dead(dead_agents: Array[Agent]) -> void:
+	for dead_agent: Agent in dead_agents:
+		dead_count += 1
+		agents.erase(dead_agent)
+		if is_instance_valid(dead_agent):
+			town_life.forget(dead_agent)
+			if camera.followed_agent == dead_agent:
+				camera.clear_follow()
+			if debug_overlay.selected_agent == dead_agent:
+				debug_overlay.selected_agent = null
+			if dead_agent.get_parent() == _agents_container:
+				_agents_container.remove_child(dead_agent)
+			dead_agent.queue_free()
+	inspector_and_log.refresh_inspected_agent()
+
+
+func _update_hud(counts: Dictionary, is_night: bool) -> void:
+	hud.update_status(
+		clock.get_formatted_time(),
+		is_night,
+		int(counts["humans"]),
+		int(counts["armed"]),
+		int(counts["zombies"]),
+		dead_count,
+		_food_days(int(counts["humans"]))
+	)
+
+
+## Everything stored and carried, shared among the living.
+func _food_days(humans: int) -> float:
+	return town_life.total_food(agents) / float(humans) if humans > 0 else -1.0
 
 
 func _build_subtree() -> void:
@@ -77,6 +184,10 @@ func _build_subtree() -> void:
 	town_map.z_index = 0
 	add_child(town_map)
 
+	town_life = TownLife.new()
+	town_life.logged.connect(_on_life_logged)
+	town_life.shot_fired.connect(_on_raid_shot)
+
 	sound_manager = SoundManager.new()
 	sound_manager.name = "SoundManager"
 	add_child(sound_manager)
@@ -86,6 +197,16 @@ func _build_subtree() -> void:
 	sound_wave_renderer.z_index = 5
 	sound_wave_renderer.sound_manager = sound_manager
 	add_child(sound_wave_renderer)
+
+	supply_manager = SupplyManager.new()
+	supply_manager.name = "SupplyManager"
+	supply_manager.z_index = 3
+	add_child(supply_manager)
+
+	god_cursor = GodCursor.new()
+	god_cursor.name = "GodCursor"
+	god_cursor.z_index = 15
+	add_child(god_cursor)
 
 	_agents_container = Node2D.new()
 	_agents_container.name = "AgentsContainer"
@@ -111,7 +232,7 @@ func _build_subtree() -> void:
 	camera.name = "ObserverCamera"
 	camera.world_bounds = map_bounds
 	camera.position = map_bounds.size * 0.5
-	camera.set_zoom_level(0.9)
+	camera.set_zoom_level(0.34)
 	add_child(camera)
 
 	_ui_layer = CanvasLayer.new()
@@ -164,6 +285,23 @@ func _build_subtree() -> void:
 	inspector_and_log.name = "InspectorAndLog"
 	inspector_and_log.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	right_sidebar.add_child(inspector_and_log)
+	inspector_and_log.life = town_life
+
+	god_toolbar = GodToolbar.new()
+	god_toolbar.name = "GodToolbar"
+	god_toolbar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	god_toolbar.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	god_toolbar.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	god_toolbar.offset_top = -8.0
+	god_toolbar.offset_bottom = -8.0
+	_ui_root.add_child(god_toolbar)
+
+	# The outcome banner hangs below the top bar, over the side panels; keep its close button reachable.
+	_ui_root.move_child(hud, -1)
+
+	god_powers = GodPowers.new()
+	god_powers.setup(town_map, spatial_grid, sound_manager, supply_manager, _spawn_survivor, _count_population)
+	town_map.door_repaired.connect(god_powers.push_off_door_tile)
 
 
 ## Resets all subsystems, regenerates the town, and spawns a fresh population from SimConfig.
@@ -178,6 +316,11 @@ func start_new_simulation() -> void:
 	spatial_grid.clear()
 	ai_scheduler.clear()
 	sound_manager.clear()
+	supply_manager.clear()
+	god_powers.reset()
+	god_toolbar.select(GodPowers.Power.OBSERVE)
+	god_cursor.hide_target()
+	_next_agent_id = 1
 	clock.reset()
 	evolution_manager.reset()
 	dead_count = 0
@@ -203,6 +346,8 @@ func start_new_simulation() -> void:
 	camera.world_bounds = map_bounds
 
 	_spawn_initial_population(cfg)
+	town_life.setup(town_map, _rng)
+	_assign_homes()
 
 	var is_night: bool = DayNightCycle.is_night_hour(clock.current_hour)
 	debug_overlay.is_night = is_night
@@ -213,7 +358,14 @@ func start_new_simulation() -> void:
 	if param_drawer != null:
 		param_drawer.sync_from_config()
 
-	inspector_and_log.append_log("[Day 1 02:00] 爆發開始：出現零號病人！")
+	var origin_name := "隨機街區"
+	if cfg == null or cfg.patient_zero_spawn == SimConfigNode.SpawnMode.HOSPITAL:
+		origin_name = "中央醫院"
+	elif cfg.patient_zero_spawn == SimConfigNode.SpawnMode.TRANSIT_HUB:
+		origin_name = "公車總站"
+	inspector_and_log.append_log("[Day 1 02:00] 對外道路全部中斷，不再有物資送進小鎮")
+	if cfg != null and cfg.initial_infected > 0:
+		inspector_and_log.append_log("[Day 1 02:00] 爆發開始：%s出現零號病人！" % origin_name)
 	var counts: Dictionary = get_population_counts()
 	chart.record_sample(clock.get_day_float(), int(counts["humans"]), int(counts["zombies"]))
 	hud.update_status(
@@ -222,7 +374,8 @@ func start_new_simulation() -> void:
 		int(counts["humans"]),
 		int(counts["armed"]),
 		int(counts["zombies"]),
-		dead_count
+		dead_count,
+		_food_days(int(counts["humans"]))
 	)
 
 
@@ -244,6 +397,8 @@ func step_frame(real_delta: float) -> void:
 		debug_overlay.is_night = is_night
 		day_night_cycle.update_for_time(clock.current_hour, clock.accum_hours)
 
+		var day_float: float = clock.get_day_float()
+		town_life.tick(agents, day_float, sim_hours_delta, _rng)
 		var ctx: Dictionary = {
 			"town": town_map,
 			"grid": spatial_grid,
@@ -253,53 +408,60 @@ func step_frame(real_delta: float) -> void:
 			"rng": _rng,
 			"active_mutation": evolution_manager.pick_mutation_for_new_zombie(_rng),
 			"long_term_scale": evolution_manager.long_term_scale,
+			"supplies": supply_manager,
+			"life": town_life,
+			"day_float": day_float,
+			"hour": clock.current_hour,
 		}
-		var dead_agents: Array[Agent] = ai_scheduler.step_simulation(sim_seconds_delta, sim_hours_delta, ctx)
-		for dead_agent: Agent in dead_agents:
-			dead_count += 1
-			agents.erase(dead_agent)
-			if is_instance_valid(dead_agent):
-				if dead_agent.get_parent() == _agents_container:
-					_agents_container.remove_child(dead_agent)
-				dead_agent.queue_free()
+		_remove_dead(ai_scheduler.step_simulation(sim_seconds_delta, sim_hours_delta, ctx))
 
-	var is_sim_running: bool = sim_speed > 0.0 and not clock.ended
+	var is_sim_running: bool = sim_speed > 0.0
 	_update_agent_visuals(real_delta, is_sim_running)
 
 	var counts: Dictionary = get_population_counts()
-	if not clock.ended:
-		var outcome: StringName = clock.check_end_condition(
-			int(counts["humans"]),
-			int(counts["zombies"]),
-			int(counts["converting"]),
-			bus
-		)
-		if outcome != &"":
-			var summary := ""
-			if outcome == &"zombies_win":
-				summary = "第 %d 天全鎮淪陷！所有人類皆已陣亡或轉化（累積死亡 %d）" % [clock.current_day, dead_count]
-			else:
-				summary = "第 %d 天疫情肅清！剩餘 %d 名倖存者守住城鎮（累積死亡 %d）" % [clock.current_day, int(counts["humans"]), dead_count]
-			hud.show_outcome_banner(summary)
-			inspector_and_log.append_log("[%s] %s" % [clock.get_formatted_time(), summary])
-
-	hud.update_status(
-		clock.get_formatted_time(),
-		is_night,
+	if int(counts["zombies"]) > 0 and clock.note_outbreak():
+		inspector_and_log.append_log("[%s] 爆發：第一隻殭屍出現在%s附近" % [clock.get_formatted_time(), _first_zombie_place()])
+	var outcome: StringName = clock.check_end_condition(
 		int(counts["humans"]),
-		int(counts["armed"]),
 		int(counts["zombies"]),
-		dead_count
+		int(counts["converting"]) + int(counts["infected"]),
+		bus
 	)
+	if outcome != &"":
+		var summary := ""
+		if outcome == &"zombies_win":
+			summary = "第 %d 天全鎮淪陷！所有人類皆已陣亡或轉化（累積死亡 %d）" % [clock.current_day, dead_count]
+		elif outcome == &"town_dead":
+			summary = "第 %d 天，小鎮裡已經沒有人了（累積死亡 %d）" % [clock.current_day, dead_count]
+			evolution_manager.reset()
+		else:
+			evolution_manager.reset()
+			summary = "第 %d 天疫情肅清！剩餘 %d 名倖存者守住城鎮（累積死亡 %d）" % [clock.current_day, int(counts["humans"]), dead_count]
+		if god_powers.intervention_count == 0:
+			summary += " 你從未出手"
+		else:
+			summary += " 你出手 %d 次" % god_powers.intervention_count
+		hud.show_outcome_banner(summary)
+		inspector_and_log.append_log("[%s] %s" % [clock.get_formatted_time(), summary])
+
+	_update_hud(counts, is_night)
 	inspector_and_log.refresh_inspected_agent()
 
 
-## Returns live faction counts: humans, armed, zombies, dead, and converting.
+func _first_zombie_place() -> String:
+	for agent: Agent in agents:
+		if is_instance_valid(agent) and agent.stats.role == AgentStats.Role.ZOMBIE and agent.stats.hp > 0.0:
+			return town_map.nearest_place_name(agent.position)
+	return ""
+
+
+## Returns live counts: humans, armed, zombies, dead, converting, and infected (bitten but still on their feet).
 func get_population_counts() -> Dictionary:
 	var humans: int = 0
 	var armed: int = 0
 	var zombies: int = 0
 	var converting: int = 0
+	var infected: int = 0
 
 	for agent: Agent in agents:
 		if not is_instance_valid(agent) or agent.is_queued_for_deletion() or agent.stats == null:
@@ -311,6 +473,8 @@ func get_population_counts() -> Dictionary:
 			converting += 1
 		elif agent.stats.hp > 0.0:
 			humans += 1
+			if agent.stats.is_infected:
+				infected += 1
 			if agent.stats.role == AgentStats.Role.ARMED:
 				armed += 1
 
@@ -320,6 +484,7 @@ func get_population_counts() -> Dictionary:
 		"zombies": zombies,
 		"dead": dead_count,
 		"converting": converting,
+		"infected": infected,
 	}
 
 
@@ -327,9 +492,10 @@ func get_population_counts() -> Dictionary:
 func pick_agent_at_world_pos(world_pos: Vector2) -> Agent:
 	if spatial_grid == null:
 		return null
-	var candidates: Array[Node2D] = spatial_grid.query_radius(world_pos, PICK_RADIUS_PX, -1)
+	var radius: float = get_pick_radius()
+	var candidates: Array[Node2D] = spatial_grid.query_radius(world_pos, radius, -1)
 	var best: Agent = null
-	var best_dist_sq: float = PICK_RADIUS_PX * PICK_RADIUS_PX
+	var best_dist_sq: float = radius * radius
 	for node: Node2D in candidates:
 		if node == null or not is_instance_valid(node) or node.is_queued_for_deletion() or not (node is Agent):
 			continue
@@ -365,63 +531,102 @@ func _spawn_initial_population(cfg: SimConfigNode) -> void:
 	var armed_count: int = clampi(roundi(float(survivor_count) * armed_ratio), 0, survivor_count)
 	var civilian_count: int = survivor_count - armed_count
 
-	var hospitals: Array[BuildingZone] = town_map.get_buildings_by_type(BuildingZone.BuildingType.HOSPITAL)
-	var armories: Array[BuildingZone] = town_map.get_buildings_by_type(BuildingZone.BuildingType.ARMORY)
-	var houses: Array[BuildingZone] = town_map.get_buildings_by_type(BuildingZone.BuildingType.HOUSE)
+	var hospitals := town_map.get_buildings_by_type(BuildingZone.BuildingType.HOSPITAL)
+	var hubs := town_map.get_buildings_by_type(BuildingZone.BuildingType.TRANSIT_HUB)
+	var markets := town_map.get_buildings_by_type(BuildingZone.BuildingType.SUPERMARKET)
+	var farms := town_map.get_buildings_by_type(BuildingZone.BuildingType.FARM)
+	var strongholds := town_map.get_buildings_by_type(BuildingZone.BuildingType.ARMORY)
+	strongholds.append_array(town_map.get_buildings_by_type(BuildingZone.BuildingType.PRISON))
 
-	var next_id: int = 1
+	# Houses east of the river are the rural district around the farm.
+	var city_houses: Array[BuildingZone] = []
+	var rural_houses: Array[BuildingZone] = []
+	for house: BuildingZone in town_map.get_buildings_by_type(BuildingZone.BuildingType.HOUSE):
+		if house.tile_rect.position.x > TownMap.BRIDGE_X_END:
+			rural_houses.append(house)
+		else:
+			city_houses.append(house)
+
 	var bus := _get_sim_events()
+	var outbreak: Array[BuildingZone] = []
+	if spawn_mode == SimConfigNode.SpawnMode.HOSPITAL:
+		outbreak = hospitals
+	elif spawn_mode == SimConfigNode.SpawnMode.TRANSIT_HUB:
+		outbreak = hubs
 
 	for i: int in range(infected_count):
 		var spawn_pos: Vector2
-		if spawn_mode == SimConfigNode.SpawnMode.HOSPITAL and not hospitals.is_empty():
-			var hospital: BuildingZone = hospitals[i % hospitals.size()]
-			spawn_pos = hospital.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
+		if not outbreak.is_empty():
+			spawn_pos = outbreak[i % outbreak.size()].random_interior_world_pos(_rng, TownMap.TILE_SIZE)
 		else:
 			spawn_pos = town_map.random_road_or_open_pos(_rng)
-		_spawn_single_agent(next_id, AgentStats.Role.ZOMBIE, spawn_pos, bus)
-		next_id += 1
+		_spawn_single_agent(_next_agent_id, AgentStats.Role.ZOMBIE, spawn_pos, bus)
+		_next_agent_id += 1
 
 	for i: int in range(armed_count):
 		var spawn_pos: Vector2
 		var spawn_building: BuildingZone = null
-		if not armories.is_empty() and _rng.randf() < 0.6:
-			var armory: BuildingZone = armories[i % armories.size()]
-			if i % 2 == 0:
-				spawn_pos = armory.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
-				spawn_building = armory
+		var roll: float = _rng.randf()
+		if roll < 0.60 and not strongholds.is_empty():
+			var base: BuildingZone = strongholds[i % strongholds.size()]
+			if _rng.randf() < 0.6:
+				spawn_building = base
+				spawn_pos = base.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
 			else:
-				var street_pos: Vector2 = armory.door_world_pos + Vector2(_rng.randf_range(-24.0, 24.0), float(TownMap.TILE_SIZE))
-				spawn_pos = town_map.nav_grid.clamp_to_walkable(street_pos, armory.door_world_pos + Vector2(0.0, float(TownMap.TILE_SIZE)), false)
-		elif not houses.is_empty() and _rng.randf() < 0.5:
-			var house: BuildingZone = houses[_rng.randi_range(0, houses.size() - 1)]
-			spawn_pos = house.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
-			spawn_building = house
+				spawn_pos = _street_pos_outside(base)
+		elif roll < 0.80 and not (hubs.is_empty() or markets.is_empty()):
+			spawn_pos = _street_pos_outside(hubs[0] if _rng.randf() < 0.5 else markets[0])
 		else:
 			spawn_pos = town_map.random_road_or_open_pos(_rng)
-			if not hospitals.is_empty() and hospitals[0].world_rect.grow(96.0).has_point(spawn_pos):
-				spawn_pos = town_map.random_road_or_open_pos(_rng)
-		var armed_agent := _spawn_single_agent(next_id, AgentStats.Role.ARMED, spawn_pos, bus)
+		var armed_agent := _spawn_single_agent(_next_agent_id, AgentStats.Role.ARMED, spawn_pos, bus)
 		_register_indoor_spawn(armed_agent, spawn_building)
-		next_id += 1
+		_next_agent_id += 1
 
+	# Cumulative shares of the civilian population; the remainder starts outdoors.
+	var shares: Array = [
+		[0.18, hospitals],
+		[0.28, hubs],
+		[0.40, markets],
+		[0.46, farms],
+		[0.52, rural_houses],
+		[0.82, city_houses],
+	]
 	for i: int in range(civilian_count):
 		var roll: float = _rng.randf()
-		var spawn_pos: Vector2
 		var spawn_building: BuildingZone = null
-		if roll < 0.30 and not hospitals.is_empty():
-			var h: BuildingZone = hospitals[i % hospitals.size()]
-			spawn_pos = h.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
-			spawn_building = h
-		elif roll < 0.65 and not houses.is_empty():
-			var house: BuildingZone = houses[_rng.randi_range(0, houses.size() - 1)]
-			spawn_pos = house.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
-			spawn_building = house
-		else:
-			spawn_pos = town_map.random_road_or_open_pos(_rng)
-		var civ_agent := _spawn_single_agent(next_id, AgentStats.Role.CIVILIAN, spawn_pos, bus)
+		for share: Array in shares:
+			var candidates: Array[BuildingZone] = share[1]
+			if roll < float(share[0]) and not candidates.is_empty():
+				spawn_building = candidates[_rng.randi_range(0, candidates.size() - 1)]
+				break
+		var spawn_pos: Vector2 = (
+			spawn_building.random_interior_world_pos(_rng, TownMap.TILE_SIZE)
+			if spawn_building != null
+			else town_map.random_road_or_open_pos(_rng)
+		)
+		var civ_agent := _spawn_single_agent(_next_agent_id, AgentStats.Role.CIVILIAN, spawn_pos, bus)
 		_register_indoor_spawn(civ_agent, spawn_building)
-		next_id += 1
+		_next_agent_id += 1
+
+
+## Whoever starts indoors lives there; everyone else takes the nearest building with a free bed.
+func _assign_homes() -> void:
+	for agent: Agent in agents:
+		if agent.stats.role != AgentStats.Role.ZOMBIE and agent.current_building != null:
+			town_life.settle(agent, agent.current_building as BuildingZone)
+	for agent: Agent in agents:
+		if agent.stats.role != AgentStats.Role.ZOMBIE and agent.home == null:
+			var building: BuildingZone = town_life.nearest_with_space(agent.position)
+			if building != null:
+				town_life.settle(agent, building)
+
+
+## A walkable spot on the street just outside a building's door.
+func _street_pos_outside(building: BuildingZone) -> Vector2:
+	var door_front: Vector2 = building.get_outside_door_world_pos(TownMap.TILE_SIZE)
+	var along_wall := Vector2(building.door_outward).orthogonal()
+	var spot: Vector2 = door_front + along_wall * _rng.randf_range(-24.0, 24.0)
+	return town_map.nav_grid.clamp_to_walkable(spot, door_front, false)
 
 
 func _register_indoor_spawn(agent: Agent, building_hint: BuildingZone) -> void:
@@ -464,10 +669,16 @@ func _update_agent_visuals(real_delta: float, is_sim_running: bool) -> void:
 				agent.stats.state_name == &"SHELTERED"
 				or agent.stats.state_name == &"BITE_INFECT"
 				or agent.stats.state_name == &"ATTACK_DOOR"
+				or agent.stats.state_name == &"FIGHT"
 			)
 			if not stationary and agent.path_index < agent.path.size():
 				is_moving = true
 				facing_x = agent.path[agent.path_index].x - agent.position.x
+		agent.visual.set_carrying(agent.stats.role != AgentStats.Role.ZOMBIE and agent.stats.carried_food >= 1.0)
+		# Only raids and their defenders ever need the mark, so the rest skip the work.
+		if agent.raid != null or agent.visual.is_raiding():
+			agent.visual.set_raiding(agent.raid != null and agent.stats.role != AgentStats.Role.ZOMBIE
+				and (agent.stats.state_name == &"RAID" or agent.stats.state_name == &"FIGHT"))
 		agent.visual.update_animation(real_delta, is_moving, facing_x, agent.stats.is_converting)
 
 
@@ -484,6 +695,8 @@ func _connect_signals() -> void:
 		bus.day_passed.connect(_on_day_passed)
 	if not bus.building_breached.is_connected(_on_building_breached):
 		bus.building_breached.connect(_on_building_breached)
+	if not bus.agent_converted.is_connected(_on_agent_converted):
+		bus.agent_converted.connect(_on_agent_converted)
 	if not bus.evolution_triggered.is_connected(_on_evolution_triggered):
 		bus.evolution_triggered.connect(_on_evolution_triggered)
 	if not bus.simulation_reset_requested.is_connected(_on_simulation_reset_requested):
@@ -503,6 +716,8 @@ func _disconnect_signals() -> void:
 		bus.day_passed.disconnect(_on_day_passed)
 	if bus.building_breached.is_connected(_on_building_breached):
 		bus.building_breached.disconnect(_on_building_breached)
+	if bus.agent_converted.is_connected(_on_agent_converted):
+		bus.agent_converted.disconnect(_on_agent_converted)
 	if bus.evolution_triggered.is_connected(_on_evolution_triggered):
 		bus.evolution_triggered.disconnect(_on_evolution_triggered)
 	if bus.simulation_reset_requested.is_connected(_on_simulation_reset_requested):
@@ -529,7 +744,9 @@ func _on_day_passed(day: int) -> void:
 
 	var cfg := _get_sim_config()
 	var evo_rate: float = cfg.evolution_rate if cfg != null else 1.0
-	evolution_manager.on_day_passed(day, evo_rate, living_zombies, _rng, _get_sim_events())
+	var outbreak_age: int = clock.get_outbreak_age()
+	if outbreak_age > 0:
+		evolution_manager.on_day_passed(outbreak_age, evo_rate, living_zombies, _rng, _get_sim_events())
 
 	if (day == 100 or day == 500 or day == 1000) and not clock.logged_milestones.has(day):
 		clock.logged_milestones[day] = true
@@ -537,12 +754,37 @@ func _on_day_passed(day: int) -> void:
 		inspector_and_log.append_log("[Day %d] 里程碑達成！存活人類 %d | 殭屍 %d" % [day, int(counts["humans"]), int(counts["zombies"])])
 
 
-func _on_building_breached(_building_id: int, building_name: String) -> void:
+func _on_building_breached(_building_id: int, building_name: String, cause: StringName) -> void:
+	if cause == &"god":
+		return
 	inspector_and_log.append_log("[%s] %s 大門被殭屍攻破！" % [clock.get_formatted_time(), building_name])
 
 
 func _on_evolution_triggered(tier: int, mutation_name: String, _description: String) -> void:
 	inspector_and_log.append_log("[%s] 殭屍進化階段 %d：%s" % [clock.get_formatted_time(), tier, mutation_name])
+
+
+## Keys repeat from day to day, so the day is added before lines are merged.
+## Gunfire between survivors is heard like any other.
+func _on_raid_shot(shooter: Agent, target: Agent) -> void:
+	var cfg := _get_sim_config()
+	sound_manager.emit_noise(shooter.position, &"gunshot", cfg.noise_multiplier if cfg != null else 1.0)
+	if shooter.visual != null:
+		shooter.visual.show_shot_tracer(target.position)
+
+
+func _on_life_logged(key: String, text: String) -> void:
+	var line: String = "[%s] %s" % [clock.get_formatted_time(), text]
+	if key.is_empty():
+		inspector_and_log.append_log(line)
+	else:
+		inspector_and_log.upsert_log("%s|%d" % [key, clock.current_day], line)
+
+
+## The one who turned no longer lives anywhere.
+func _on_agent_converted(agent: Node2D, _mutation: int) -> void:
+	if agent in agents:
+		town_life.forget(agent as Agent)
 
 
 func _on_simulation_reset_requested() -> void:

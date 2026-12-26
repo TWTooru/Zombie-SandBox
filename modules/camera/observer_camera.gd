@@ -3,13 +3,13 @@ extends Camera2D
 
 ## Free-roaming observer camera with zoom clamping, bounds clamping, and safe agent follow.
 
-const MIN_ZOOM: float = 0.45
+const MIN_ZOOM: float = 0.20
 const MAX_ZOOM: float = 3.2
-const PAN_SPEED: float = 520.0
+const PAN_SPEED: float = 720.0
 const ZOOM_STEP_FACTOR: float = 1.15
 
 var followed_agent: Node2D = null
-var world_bounds: Rect2 = Rect2(0.0, 0.0, 1408.0, 960.0)
+var world_bounds: Rect2 = Rect2(0.0, 0.0, 4224.0, 2880.0)
 
 var _is_dragging: bool = false
 

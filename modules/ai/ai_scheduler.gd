@@ -113,7 +113,8 @@ func step_simulation(sim_seconds_delta: float, sim_hours_delta: float, ctx: Dict
 			continue
 		if agent.stats.hp <= 0.0 or agent.stats.is_converting:
 			continue
-		if agent.stats.state_name == &"SHELTERED" or agent.stats.state_name == &"BITE_INFECT" or agent.stats.state_name == &"ATTACK_DOOR":
+		if agent.stats.state_name == &"SHELTERED" or agent.stats.state_name == &"BITE_INFECT" or agent.stats.state_name == &"ATTACK_DOOR" \
+				or agent.stats.state_name == &"FIGHT":
 			continue
 		if agent.path.is_empty() or agent.path_index >= agent.path.size():
 			continue
@@ -126,6 +127,13 @@ func step_simulation(sim_seconds_delta: float, sim_hours_delta: float, ctx: Dict
 		_move_agent_substepped(agent, total_dist, town, grid)
 
 	# 4. Collect any agents killed during this simulation step
+	_collect_dead_and_prune(dead_agents, grid)
+	return dead_agents
+
+
+## Unregisters and returns everyone who has died, for deaths that happen outside a simulation step.
+func collect_dead(grid: SpatialGrid) -> Array[Agent]:
+	var dead_agents: Array[Agent] = []
 	_collect_dead_and_prune(dead_agents, grid)
 	return dead_agents
 
@@ -237,6 +245,9 @@ func _move_agent_substepped(agent: Agent, total_dist: float, town: TownMap, grid
 					clamped = town.nav_grid.clamp_to_walkable(Vector2(agent.position.x, target_pos.y), agent.position, is_zombie)
 			target_pos = clamped
 		agent.position = target_pos
+		# Walked up to the waypoint: count it even if jostling left them a pixel short.
+		if step_len >= dist:
+			agent.path_index += 1
 
 	if grid != null:
 		grid.move(agent, agent.position)

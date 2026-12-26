@@ -11,6 +11,44 @@ var path: PackedVector2Array = PackedVector2Array()
 var path_index: int = 0
 var current_building: RefCounted = null
 var target_building: BuildingZone = null
+var target_drop: SupplyDrop = null
+var home: BuildingZone = null
+## Day float of the next wake-up; 0 until everyday life first sees this agent.
+var next_wake: float = 0.0
+var ate_day: int = -1
+var worked_today: bool = false
+var farmed_today: bool = false
+var travelled: bool = false
+## Up to three people this one would stand by.
+var close_ids: Array[int] = []
+var last_home_id: int = -1
+var home_since_day: float = 0.0
+## Grievance reason -> how much of it that reason has caused.
+var grievances: Dictionary = {}
+## building_id -> {food, people, day}: what they have seen with their own eyes or been told at home.
+var seen: Dictionary = {}
+## Why they no longer live where they did: &"grievance", &"exiled", &"killed_by_people" or &"".
+var left_because: StringName = &""
+## Rations eaten at the last meal; the night they last went thieving; on short rations until when.
+var meal: float = 0.0
+var stolen_day: int = -1
+var half_rations_until: float = 0.0
+## The raid this one is part of, on either side; null otherwise. (RaidBoard.Raid)
+var raid: RefCounted = null
+## Why they are doing what they are doing, strongest first.
+var reasons: PackedStringArray = PackedStringArray()
+## The errand in hand (LifePlanner.Task, -1 for none) and where it leads.
+var task: int = -1
+var task_target: BuildingZone = null
+## What this survivor knows: building_id -> day found empty, day turned away, and whether it looked vacant.
+var known_empty: Dictionary = {}
+var refused: Dictionary = {}
+var known_places: Dictionary = {}
+var decided_day: int = -1
+## Fetching: true on the way back.
+var hauling: bool = false
+var lodging: BuildingZone = null
+var life_spot: Vector2 = Vector2.ZERO
 var attack_cooldown: float = 0.0
 var reload_accum: float = 0.0
 var cached_goal_tile: Vector2i = Vector2i(-1, -1)
@@ -31,6 +69,33 @@ func setup(id: int, initial_role: int, rng: RandomNumberGenerator) -> void:
 	path_index = 0
 	current_building = null
 	target_building = null
+	target_drop = null
+	home = null
+	next_wake = 0.0
+	ate_day = -1
+	worked_today = false
+	farmed_today = false
+	travelled = false
+	close_ids = []
+	last_home_id = -1
+	home_since_day = 0.0
+	grievances = {}
+	seen = {}
+	left_because = &""
+	meal = 0.0
+	stolen_day = -1
+	half_rations_until = 0.0
+	raid = null
+	reasons = PackedStringArray()
+	task = -1
+	task_target = null
+	known_empty = {}
+	refused = {}
+	known_places = {}
+	decided_day = -1
+	hauling = false
+	lodging = null
+	life_spot = Vector2.ZERO
 	attack_cooldown = 0.0
 	reload_accum = 0.0
 	cached_goal_tile = Vector2i(-1, -1)
@@ -39,8 +104,29 @@ func setup(id: int, initial_role: int, rng: RandomNumberGenerator) -> void:
 		visual.refresh_appearance(stats)
 
 
+## Hands the survivor a loaded weapon; a civilian becomes an armed survivor.
+func arm() -> void:
+	if stats.role == AgentStats.Role.ZOMBIE:
+		return
+	stats.role = AgentStats.Role.ARMED
+	stats.ammo = stats.max_ammo
+	if visual != null:
+		visual.refresh_appearance(stats)
+
+
+## Kills outright: any infection ends with the body, so nothing rises.
+func smite() -> void:
+	if stats.hp <= 0.0 and not stats.is_converting:
+		return
+	stats.is_infected = false
+	stats.is_converting = false
+	stats.conversion_hours_left = 0.0
+	stats.hp = 0.0
+	_emit_agent_died(&"lightning")
+
+
 ## Applies damage and optional zombie infection roll; returns &"alive", &"converting", or &"dead".
-func apply_bite_or_damage(damage: float, from_zombie: bool, infection_chance: float, rng: RandomNumberGenerator) -> StringName:
+func apply_bite_or_damage(damage: float, from_zombie: bool, infection_chance: float, rng: RandomNumberGenerator, cause: StringName = &"killed") -> StringName:
 	if stats.is_converting:
 		return &"converting"
 
@@ -65,7 +151,7 @@ func apply_bite_or_damage(damage: float, from_zombie: bool, infection_chance: fl
 				stats.conversion_hours_left = DEFAULT_CONVERSION_HOURS
 			stats.state_name = &"CONVERTING"
 			return &"converting"
-		_emit_agent_died(&"killed")
+		_emit_agent_died(cause)
 		return &"dead"
 
 	return &"alive"
@@ -85,8 +171,14 @@ func tick_conversion(sim_hours_delta: float, spawn_mutation: int, long_term_scal
 		stats.is_converting = false
 		stats.conversion_hours_left = 0.0
 		stats.ammo = 0
+		reasons = PackedStringArray()
+		task = -1
+		task_target = null
+		hauling = false
+		lodging = null
 		stats.apply_mutation(spawn_mutation, long_term_scale)
 		target_building = null
+		target_drop = null
 		cached_goal_tile = Vector2i(-1, -1)
 		cached_goal_state = &""
 		stats.state_name = &"IDLE_WANDER"

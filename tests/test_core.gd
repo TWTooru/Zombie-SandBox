@@ -4,7 +4,7 @@ extends RefCounted
 func run(runner: Node) -> bool:
 	var cfg := SimConfigNode.new()
 	runner.assert_eq(cfg.initial_population, 450, "default population is 450")
-	runner.assert_eq(cfg.initial_infected, 1, "default patient zero is 1")
+	runner.assert_eq(cfg.initial_infected, 0, "the town starts without zombies")
 	runner.assert_eq(cfg.armed_ratio, 0.15, "default armed_ratio is 0.15")
 	runner.assert_eq(cfg.patient_zero_spawn, SimConfigNode.SpawnMode.HOSPITAL, "default patient_zero_spawn is HOSPITAL")
 	runner.assert_eq(cfg.map_seed, 20261221, "default map_seed is 20261221")
@@ -51,7 +51,10 @@ func run(runner: Node) -> bool:
 	cfg.sim_speed = -2.0
 	cfg.sanitize()
 	runner.assert_eq(cfg.initial_population, 50, "population clamped to 50")
-	runner.assert_eq(cfg.initial_infected, 1, "infected clamped to 1")
+	runner.assert_eq(cfg.initial_infected, 0, "no zombies is a valid start")
+	cfg.initial_infected = -3
+	cfg.sanitize()
+	runner.assert_eq(cfg.initial_infected, 0, "negative infected clamped to 0")
 	runner.assert_eq(cfg.armed_ratio, 0.0, "armed_ratio clamped to 0.0")
 	runner.assert_eq(cfg.infection_chance, 1.0, "infection_chance clamped to 1.0")
 	runner.assert_eq(cfg.sim_speed, 0.0, "sim_speed clamped to 0.0")
@@ -63,7 +66,7 @@ func run(runner: Node) -> bool:
 	cfg.patient_zero_spawn = SimConfigNode.SpawnMode.RANDOM
 	cfg.reset_to_defaults()
 	runner.assert_eq(cfg.initial_population, 450, "reset restores population")
-	runner.assert_eq(cfg.initial_infected, 1, "reset restores initial_infected")
+	runner.assert_eq(cfg.initial_infected, 0, "reset restores initial_infected")
 	runner.assert_eq(cfg.armed_ratio, 0.15, "reset restores armed_ratio")
 	runner.assert_eq(cfg.patient_zero_spawn, SimConfigNode.SpawnMode.HOSPITAL, "reset restores patient_zero_spawn")
 	runner.assert_eq(cfg.map_seed, 20261221, "reset restores map_seed")

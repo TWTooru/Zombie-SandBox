@@ -6,7 +6,7 @@ extends Node
 enum SpawnMode { HOSPITAL = 0, RANDOM = 1, TRANSIT_HUB = 2 }
 
 const DEFAULT_INITIAL_POPULATION: int = 450
-const DEFAULT_INITIAL_INFECTED: int = 1
+const DEFAULT_INITIAL_INFECTED: int = 0
 const DEFAULT_ARMED_RATIO: float = 0.15
 const DEFAULT_PATIENT_ZERO_SPAWN: int = SpawnMode.HOSPITAL
 const DEFAULT_MAP_SEED: int = 20261221
@@ -39,7 +39,7 @@ const DEFAULT_SHOW_DEBUG_OVERLAY: bool = true
 ## Clamps all configuration values to valid simulation ranges.
 func sanitize() -> void:
 	initial_population = clampi(initial_population, 50, 1000)
-	initial_infected = clampi(initial_infected, 1, initial_population)
+	initial_infected = clampi(initial_infected, 0, initial_population)
 	armed_ratio = clampf(armed_ratio, 0.0, 0.5)
 	if patient_zero_spawn != SpawnMode.HOSPITAL and patient_zero_spawn != SpawnMode.RANDOM and patient_zero_spawn != SpawnMode.TRANSIT_HUB:
 		patient_zero_spawn = SpawnMode.HOSPITAL
