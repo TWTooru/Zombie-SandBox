@@ -39,13 +39,23 @@ var _built: bool = false
 var _signals_connected: bool = false
 
 
+## Opened as the game itself it waits for the start button; inside another scene it runs at once.
+var opens_with_start_screen: bool = false
+var start_screen: StartScreen = null
+var _played_map: int = 0
+
+
 func _init() -> void:
 	_build_subtree()
 
 
 func _ready() -> void:
 	_connect_signals()
-	start_new_simulation()
+	opens_with_start_screen = opens_with_start_screen or get_parent() == get_tree().root
+	if opens_with_start_screen:
+		_open_start_screen()
+	else:
+		start_new_simulation()
 
 
 func _exit_tree() -> void:
@@ -53,11 +63,15 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
+	if start_screen.visible:
+		return
 	step_frame(minf(delta, 0.1))
 	_update_god_cursor()
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if start_screen.visible:
+		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
@@ -299,9 +313,35 @@ func _build_subtree() -> void:
 	# The outcome banner hangs below the top bar, over the side panels; keep its close button reachable.
 	_ui_root.move_child(hud, -1)
 
+	start_screen = StartScreen.new()
+	start_screen.name = "StartScreen"
+	start_screen.start_requested.connect(_on_start_requested)
+	start_screen.hide()
+	_ui_root.add_child(start_screen)
+
 	god_powers = GodPowers.new()
 	god_powers.setup(town_map, spatial_grid, sound_manager, supply_manager, _spawn_survivor, _count_population)
 	town_map.door_repaired.connect(god_powers.push_off_door_tile)
+
+
+## Everything else on screen steps aside until the start button is pressed.
+func _open_start_screen() -> void:
+	for control: Control in _ui_root.get_children():
+		control.hide()
+	god_cursor.hide_target()
+	start_screen.open(_played_map)
+
+
+func _on_start_requested(map_number: int) -> void:
+	var cfg := _get_sim_config()
+	if cfg != null:
+		cfg.map_seed = map_number
+	_played_map = map_number
+	for control: Control in _ui_root.get_children():
+		control.show()
+	start_screen.hide()
+	start_new_simulation()
+	inspector_and_log.append_log("[%s] 地圖編號 %d" % [clock.get_formatted_time(), map_number])
 
 
 ## Resets all subsystems, regenerates the town, and spawns a fresh population from SimConfig.
@@ -788,7 +828,10 @@ func _on_agent_converted(agent: Node2D, _mutation: int) -> void:
 
 
 func _on_simulation_reset_requested() -> void:
-	start_new_simulation()
+	if opens_with_start_screen:
+		_open_start_screen()
+	else:
+		start_new_simulation()
 
 
 func _get_sim_config() -> SimConfigNode:

@@ -123,10 +123,18 @@ func run(runner: Node) -> bool:
 	runner.assert_eq(SimConfig.sim_speed, 1.0, "ParamDrawer restore defaults resets sim_speed to 1.0")
 	runner.assert_eq(restore_speed_events, [1.0], "ParamDrawer restore defaults emits speed_changed(1.0)")
 
+	_test_start_screen(runner)
+
 	# Verify InspectorAndLog and freed-agent safety
 	var panel := InspectorAndLog.new()
 	runner.add_child(panel)
 	runner.assert_eq(panel.mouse_filter, Control.MOUSE_FILTER_IGNORE, "InspectorAndLog root VBox ignores empty gap clicks")
+	var scared := Agent.new()
+	scared.stats.state_name = &"FLEE_TO_SHELTER"
+	runner.assert_eq(panel._format_action(scared, scared.stats), "逃往掩體", "someone running is shown running")
+	scared.frozen_for = 1.0
+	runner.assert_eq(panel._format_action(scared, scared.stats), "嚇得動不了", "someone frozen is shown frozen")
+	scared.free()
 	panel.append_log("[Day 1] 醫院出現零號病人")
 	runner.assert_eq(panel.get_log_count(), 1, "event log records milestone")
 	panel.clear_log()
@@ -219,3 +227,40 @@ func _missing_font_chars(font: Font) -> String:
 				if cp >= 0x80 and not font.has_char(cp):
 					missing[String.chr(cp)] = true
 	return "".join(PackedStringArray(missing.keys()))
+
+
+func _test_start_screen(runner: Node) -> void:
+	SimConfig.reset_to_defaults()
+	var screen := StartScreen.new()
+	runner.add_child(screen)
+	var maps: Array[int] = []
+	screen.start_requested.connect(func(map_number: int) -> void: maps.append(map_number))
+
+	screen.open(0)
+	for _i: int in range(5):
+		screen.press_start()
+	var distinct: Dictionary = {}
+	for map_number: int in maps:
+		distinct[map_number] = true
+		runner.assert_true(map_number >= 1 and map_number <= StartScreen.MAX_MAP_NUMBER, "start screen: a random map number in range")
+	runner.assert_true(distinct.size() >= 4, "start screen: every start draws a new map")
+
+	screen.map_edit.text = " 777 "
+	screen.press_start()
+	runner.assert_eq(maps[-1], 777, "start screen: a typed number is used as is")
+	screen.map_edit.text = "abc"
+	screen.press_start()
+	runner.assert_true(maps[-1] >= 1, "start screen: anything that is no number counts as empty")
+
+	screen.population_slider.value = 200.0
+	screen.infected_slider.value = 3.0
+	screen.armed_slider.value = 0.3
+	runner.assert_eq(SimConfig.initial_population, 200, "start screen: sets the population")
+	runner.assert_eq(SimConfig.initial_infected, 3, "start screen: sets the infected")
+	runner.assert_true(is_equal_approx(SimConfig.armed_ratio, 0.3), "start screen: sets the armed share")
+
+	screen.open(4321)
+	runner.assert_true(screen.last_map_label.visible and "4321" in screen.last_map_label.text, "start screen: tells which map was just played")
+	runner.assert_eq(screen.map_edit.text, "", "start screen: draws a new map unless told otherwise")
+	screen.free()
+	SimConfig.reset_to_defaults()

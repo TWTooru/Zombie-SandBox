@@ -83,6 +83,7 @@ func run(runner: Node) -> bool:
 	await _test_god_wiring(runner, packed)
 	_test_feuds(runner, packed)
 	await _test_why(runner, packed)
+	_test_start_button(runner, packed)
 	SimConfig.reset_to_defaults()
 	return true
 
@@ -806,3 +807,50 @@ func _test_story_lines(runner: Node, sim: MainSimulation) -> void:
 	life.raid_board.tick(200.0, rng)
 	life.raid_board.tick(200.01, rng)
 	runner.assert_eq(lines.filter(func(t: String) -> bool: return "搶" in t).size(), 1, "log tells the story: one line for one raid %s" % str(lines))
+
+
+## Opened as the game itself, nothing runs until the start button is pressed, and each start is a new town.
+func _test_start_button(runner: Node, packed: PackedScene) -> void:
+	SimConfig.reset_to_defaults()
+	SimConfig.initial_population = 60
+	var sim: MainSimulation = packed.instantiate()
+	sim.opens_with_start_screen = true
+	runner.add_child(sim)
+	sim.set_process(false)
+	runner.assert_true(sim.start_screen.visible, "start button: the game opens on the start screen")
+	runner.assert_eq(sim.agents.size(), 0, "start button: nobody is there yet")
+	runner.assert_true(not sim.hud.visible and not sim.god_toolbar.visible, "start button: the rest of the controls wait")
+	sim._process(0.1)
+	runner.assert_eq(sim.clock.accum_hours, 0.0, "start button: time stands still")
+	_key(sim, KEY_2)
+	runner.assert_eq(sim.god_toolbar.selected, GodPowers.Power.OBSERVE, "start button: powers wait too")
+
+	sim.start_screen.press_start()
+	var first_map: int = SimConfig.map_seed
+	var first_doors: Array[Vector2i] = _door_tiles(sim)
+	runner.assert_true(not sim.start_screen.visible and sim.hud.visible and sim.god_toolbar.visible, "start button: hands over to the game")
+	runner.assert_eq(sim.agents.size(), 60, "start button: the town is populated")
+	runner.assert_true(("地圖編號 %d" % first_map) in _log_of(sim), "start button: the log names the map")
+	sim._process(0.1)
+	runner.assert_true(sim.clock.accum_hours > 0.0, "start button: time runs")
+
+	SimEvents.simulation_reset_requested.emit()
+	runner.assert_true(sim.start_screen.visible, "start button: restarting goes back to the start screen")
+	runner.assert_true(str(first_map) in sim.start_screen.last_map_label.text, "start button: which remembers the last map")
+	sim.start_screen.press_start()
+	runner.assert_true(SimConfig.map_seed != first_map, "start button: another start, another map")
+	runner.assert_true(_door_tiles(sim) != first_doors, "start button: and really another town")
+
+	SimEvents.simulation_reset_requested.emit()
+	sim.start_screen.map_edit.text = str(first_map)
+	sim.start_screen.press_start()
+	runner.assert_eq(_door_tiles(sim), first_doors, "start button: the number brings the same town back")
+	sim.free()
+	SimConfig.reset_to_defaults()
+
+
+func _door_tiles(sim: MainSimulation) -> Array[Vector2i]:
+	var tiles: Array[Vector2i] = []
+	for building: BuildingZone in sim.town_map.buildings:
+		tiles.append(building.door_tile)
+	return tiles
