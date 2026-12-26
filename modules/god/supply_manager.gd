@@ -31,7 +31,8 @@ func nearest_useful(agent: Agent, radius: float) -> SupplyDrop:
 	var best: SupplyDrop = null
 	var best_dist_sq: float = radius * radius
 	for drop: SupplyDrop in drops:
-		if not drop.is_useful_for(agent.stats):
+		# Only in the same room of the same floor: upstairs rooms are closer together than the search reaches.
+		if drop.draw_offset != -agent.floor_offset or not drop.is_useful_for(agent.stats):
 			continue
 		var d_sq: float = agent.position.distance_squared_to(drop.position)
 		if d_sq <= best_dist_sq:

@@ -50,6 +50,7 @@ func run(runner: Node) -> bool:
 	_test_picking_upstairs()
 	_test_powers_upstairs()
 	_test_clicks_where_there_is_nothing()
+	_test_crates_stay_on_their_floor()
 
 	_town.free()
 	return true
@@ -1245,4 +1246,20 @@ func _test_clicks_where_there_is_nothing() -> void:
 	_strike_at(sim, GodPowers.Power.LIGHTNING, _street(sim, police, Vector2i(2, 2)))
 	_runner.assert_true(constable.stats.hp <= 0.0, "at the police station the power acts on floor 1")
 	_runner.assert_eq(constable_upstairs.stats.hp, constable_upstairs.stats.max_hp, "not on the floor above it")
+	_close_sim(sim)
+
+
+## The crate search reaches further than the rooms upstairs are apart.
+func _test_crates_stay_on_their_floor() -> void:
+	var sim := _paused_sim()
+	_clear_out(sim)
+	var hospital: BuildingZone = _of(sim, "中央醫院")
+	var edge: int = hospital.tile_rect.size.x - 2
+	var seeker: Agent = _place(sim, 0, hospital, 1, Vector2i(edge, 5))
+	seeker.stats.role = AgentStats.Role.CIVILIAN
+	seeker.stats.nerve = 0.9
+	var next_room: Vector2 = sim.town_map.place_at(_street(sim, hospital, Vector2i(1, 5)), 2)
+	sim.supply_manager.add_drop(SupplyDrop.Kind.WEAPON, next_room)
+	_runner.assert_true(seeker.position.distance_to(next_room) <= SurvivorFSM.FETCH_RADIUS_PX, "a crate on the next floor lies within reach as the crow flies")
+	_runner.assert_eq(sim.supply_manager.nearest_useful(seeker, SurvivorFSM.FETCH_RADIUS_PX), null, "but through a ceiling nobody knows it is there")
 	_close_sim(sim)
