@@ -21,6 +21,7 @@ const STATE_LABELS: Dictionary = {
 	&"CAMP": "露宿",
 	&"GO_HOME": "回家",
 	&"ASK_HELP": "去求助",
+	&"STEAL": "摸黑偷糧",
 	&"TRAVEL": "趕路",
 	&"HAUL": "帶糧回家",
 	&"WORK_FARM": "耕作",
@@ -36,6 +37,7 @@ const TASK_LABELS: Dictionary = {
 	LifePlanner.Task.REST: "休養",
 	LifePlanner.Task.MOVE: "搬家",
 	LifePlanner.Task.ASK_HELP: "向鄰居求助",
+	LifePlanner.Task.STEAL: "偷糧",
 }
 
 ## States that say more than the errand in hand.

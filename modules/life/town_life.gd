@@ -390,7 +390,17 @@ func _eat(agent: Agent, day: int) -> float:
 	agent.stats.carried_food -= from_pack
 	got += from_pack
 	eaten_food += got
+	agent.meal = got
 	return got
+
+
+## Food eaten outside mealtimes, up to what today's meal was short of.
+func eat_from_pack(agent: Agent) -> void:
+	var bite: float = clampf(1.0 - agent.meal, 0.0, agent.stats.carried_food)
+	agent.stats.carried_food -= bite
+	eaten_food += bite
+	agent.meal += bite
+	agent.stats.hunger = maxf(0.0, agent.stats.hunger - bite)
 
 
 ## A full ration while there is enough; otherwise as the leader sees fit.

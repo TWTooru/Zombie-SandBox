@@ -29,6 +29,10 @@ var grievances: Dictionary = {}
 var seen: Dictionary = {}
 ## Why they no longer live where they did: &"grievance", &"exiled", &"killed_by_people" or &"".
 var left_because: StringName = &""
+## Rations eaten at the last meal; the night they last went thieving; on short rations until when.
+var meal: float = 0.0
+var stolen_day: int = -1
+var half_rations_until: float = 0.0
 ## The errand in hand (LifePlanner.Task, -1 for none) and where it leads.
 var task: int = -1
 var task_target: BuildingZone = null
@@ -74,6 +78,9 @@ func setup(id: int, initial_role: int, rng: RandomNumberGenerator) -> void:
 	grievances = {}
 	seen = {}
 	left_because = &""
+	meal = 0.0
+	stolen_day = -1
+	half_rations_until = 0.0
 	task = -1
 	task_target = null
 	known_empty = {}

@@ -37,6 +37,10 @@ func run(runner: Node) -> bool:
 	_test_friends()
 	_test_overthrow()
 	_test_clash()
+	_test_temptation()
+	_test_theft()
+	_test_punishment()
+	_test_night_work()
 
 	_end_scene()
 	_town.free()
@@ -739,3 +743,133 @@ func _test_clash() -> void:
 	_runner.assert_true(not Clash.is_beaten(four, 4), "beaten at half: two of four still stand firm")
 	four[2].stats.hp = 30.0
 	_runner.assert_true(Clash.is_beaten(four, 4), "beaten at half: three of four down")
+
+
+func _test_temptation() -> void:
+	_new_scene()
+	var thief := _fighter()
+	# [conscience, hunger, tempted]
+	for row: Array in [[0.2, 1.9, false], [0.2, 2.0, true], [0.5, 4.9, false], [0.5, 5.0, true], [0.8, 12.0, false]]:
+		thief.stats.conscience = row[0]
+		thief.stats.hunger = row[1]
+		_runner.assert_eq(Thievery.tempted(thief), row[2], "temptation follows conscience (%.1f, %.1f)" % [row[0], row[1]])
+	_runner.assert_true(absf(Thievery.catch_chance(5, 0.5) - 0.35) < 0.001, "catch chance: a watched house")
+	_runner.assert_true(absf(Thievery.catch_chance(0, 1.0) - 0.05) < 0.001, "catch chance: never impossible")
+	_runner.assert_true(absf(Thievery.catch_chance(20, 0.2) - 0.9) < 0.001, "catch chance: never certain")
+
+
+## A thief from one house works another until the dice give `wanted`; returns [thief, own, target].
+func _burgle(wanted: StringName, hp: float = 100.0) -> Array:
+	for _i in range(400):
+		_new_scene()
+		var own: Household = _household(_house(1), 3, 0.7, 0.0)
+		var target: Household = _household(_house(0), 3, 0.7, 40.0)
+		var thief: Agent = own.residents[2]
+		thief.stats.hp = hp
+		thief.stats.skill = 0.6
+		thief.meal = 0.0
+		thief.stats.hunger = 5.0
+		if Thievery.steal(thief, target, _life, _rng) == wanted:
+			return [thief, own, target]
+	return []
+
+
+func _test_theft() -> void:
+	var run: Array = _burgle(&"unseen")
+	var thief: Agent = run[0]
+	var own: Household = run[1]
+	var target: Household = run[2]
+	_runner.assert_eq(target.food, 30.0, "unseen theft has no culprit: ten rations gone")
+	_runner.assert_true(thief.stats.carried_food == 9.0 and absf(thief.stats.hunger - 4.0) < 0.001, "unseen theft: eats one and keeps the rest")
+	_runner.assert_true(target.grudges.is_empty() and own.grudges.is_empty() and target.known_thieves.is_empty(), "unseen theft has no culprit: no grudge")
+	_runner.assert_true(absf(thief.stats.standing - 18.0) < 0.001, "unseen theft has no culprit: good name intact")
+	_runner.assert_true(_books_balance(), "books balance after theft: unseen")
+
+	run = _burgle(&"caught")
+	thief = run[0]
+	own = run[1]
+	target = run[2]
+	_runner.assert_eq(target.food, 40.0, "caught next door: the food stays")
+	_runner.assert_eq(thief.stats.hp, 75.0, "caught next door: beaten")
+	_runner.assert_eq(float(target.grudges[own.building.building_id]), 20.0, "caught next door: they hold it against his house")
+	_runner.assert_eq(float(own.grudges[target.building.building_id]), 20.0, "caught next door: and his house holds the beating")
+	_runner.assert_true(absf(thief.stats.standing - 0.0) < 0.001, "caught next door: shamed (%.1f)" % thief.stats.standing)
+	_runner.assert_eq(int(target.known_thieves[thief.stats.agent_id]), 1, "caught next door: remembered")
+	_runner.assert_true(_books_balance(), "books balance after theft: caught")
+	_runner.assert_eq((_burgle(&"caught", 10.0)[0] as Agent).stats.hp, 1.0, "caught next door: never killed")
+
+	_new_scene()
+	var empty: Household = _household(_house(0), 3, 0.7, 0.0)
+	var drifter := _stranger(_house(0).door_world_pos)
+	_runner.assert_eq(Thievery.steal(drifter, empty, _life, _rng), &"empty", "nothing to steal")
+
+
+func _test_punishment() -> void:
+	# [leader's conscience, first offence, second offence]
+	for row: Array in [[0.7, &"forgiven", &"half_rations"], [0.5, &"half_rations", &"exiled"], [0.3, &"exiled", &"exiled"]]:
+		_new_scene()
+		var household: Household = _household(_house(0), 4, row[0], 40.0)
+		var thief: Agent = household.residents[3]
+		_runner.assert_eq(Leadership.punish_thief(household, thief, _life), row[1], "caught at home (%.1f)" % row[0])
+		if row[1] != &"exiled":
+			_runner.assert_eq(Leadership.punish_thief(household, thief, _life), row[2], "caught at home again (%.1f)" % row[0])
+		_runner.assert_true(_books_balance(), "books balance after theft: punished (%.1f)" % row[0])
+
+	_new_scene()
+	var household: Household = _household(_house(0), 4, 0.5, 40.0)
+	var thief: Agent = household.residents[3]
+	_life.now = _day
+	Leadership.punish_thief(household, thief, _life)
+	thief.next_wake = _day + 1.0
+	_runner.assert_eq(Leadership.ration_for(household, thief, household.residents.duplicate()), 0.5, "half rations bite")
+	thief.next_wake = _day + 3.5
+	_runner.assert_eq(Leadership.ration_for(household, thief, household.residents.duplicate()), 1.0, "half rations end after three days")
+
+	_new_scene()
+	household = _household(_house(0), 3, 0.3, 40.0)
+	Leadership.punish_thief(household, household.leader, _life)
+	_runner.assert_true(household.leader.home != null and household.residents[1].stats.grievance > 0.0, "a thieving leader is only resented")
+
+
+func _test_night_work() -> void:
+	var house: BuildingZone = _house(1)
+	var near: BuildingZone = _nearest_house(house)
+	for conscience: float in [0.3, 0.8]:
+		_new_scene()
+		var target: Household = _household(near, 3, 0.3, 200.0)
+		var thief := _resident(house, 10.0, conscience)
+		thief.stats.hunger = 4.0
+		_set_food(house, 0.0)
+		for type: int in [BuildingZone.BuildingType.SUPERMARKET, BuildingZone.BuildingType.FARM]:
+			for place: BuildingZone in _town.get_buildings_by_type(type):
+				thief.known_empty[place.building_id] = _day
+		_day = 2.0 + 14.0 / 24.0
+		thief.next_wake = _day + 5.0
+		for resident: Agent in target.residents:
+			resident.next_wake = _day + 5.0
+
+		var unseen: Dictionary = LifePlanner.choose(thief, _life, _town, 2.0 + 19.0 / 24.0, _rng, false)
+		_runner.assert_true(not unseen["scores"].has(LifePlanner.Task.STEAL), "thief's target must be seen")
+		thief.known_places[near.building_id] = false
+		var noon: Dictionary = LifePlanner.choose(thief, _life, _town, 2.0 + 12.0 / 24.0, _rng, false)
+		_runner.assert_true(not noon["scores"].has(LifePlanner.Task.STEAL), "steals only at night: not by day")
+
+		# Every honest road has already been tried: nowhere left to fetch from, ask at, or move to.
+		for building: BuildingZone in _town.buildings:
+			thief.known_empty[building.building_id] = _day
+			thief.refused[building.building_id] = _day
+
+		var states: Array[StringName] = []
+		var early := {"theft": false}
+		var home_again := _run_hours(40.0, func() -> bool:
+			states.append(thief.stats.state_name)
+			var clock: float = fmod(_day, 1.0) * 24.0
+			if thief.stats.state_name == &"STEAL" and clock > 9.0 and clock < 18.0:
+				early["theft"] = true
+			return &"STEAL" in states and thief.task == -1 and thief.position.distance_to(house.door_world_pos) <= 40.0)
+		if conscience >= 0.8:
+			_runner.assert_true(not (&"STEAL" in states) and target.food == 200.0, "honest people starve honestly")
+		else:
+			_runner.assert_true(&"STEAL" in states and not early["theft"], "steals only at night")
+			_runner.assert_true(home_again, "steals only at night: then home again")
+		_runner.assert_true(_books_balance(), "books balance after theft: night %.1f" % conscience)

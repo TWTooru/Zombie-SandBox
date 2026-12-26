@@ -100,3 +100,27 @@ const BOW_OUT_HP: float = 40.0
 
 # Friendship by living together
 const CLOSE_AFTER_DAYS: float = 5.0
+
+# Stealing
+const STEAL_HUNGER_BASE: float = 2.0
+const STEAL_HUNGER_SLOPE: float = 10.0
+const STEAL_CONSCIENCE_FLOOR: float = 0.2
+const NEVER_STEAL_CONSCIENCE: float = 0.8
+const STEAL_OWN_MAX: float = 2.0
+const STEAL_MAX: float = 10.0
+const STEAL_RANGE_PX: float = 480.0
+const STEAL_HOUR: int = 18
+const STEAL_SCORE_HUNGER: float = 40.0
+const STEAL_SCORE_CONSCIENCE: float = 30.0
+const CATCH_BASE: float = 0.1
+const CATCH_PER_HOME: float = 0.08
+const CATCH_SKILL: float = 0.3
+const CATCH_MIN: float = 0.05
+const CATCH_MAX: float = 0.9
+const THIEF_BEATING: float = 25.0
+const GRUDGE_THIEF: float = 20.0
+const STANDING_CAUGHT: float = 20.0
+const FORGIVE_CONSCIENCE: float = 0.6
+const HALF_RATION_CONSCIENCE: float = 0.4
+const HALF_RATION_DAYS: float = 3.0
+const GRIEVANCE_LEADER_THEFT: float = 10.0

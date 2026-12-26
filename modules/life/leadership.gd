@@ -28,6 +28,11 @@ static func elect(household: Household) -> Agent:
 
 ## What `agent` gets at this meal. `uneaten` are the residents at home who have not eaten today.
 static func ration_for(household: Household, agent: Agent, uneaten: Array[Agent]) -> float:
+	var share: float = _share_of(household, agent, uneaten)
+	return share * 0.5 if agent.half_rations_until > agent.next_wake else share
+
+
+static func _share_of(household: Household, agent: Agent, uneaten: Array[Agent]) -> float:
 	var leader: Agent = household.acting_leader()
 	var policy: int = policy_of(leader)
 	var first: int = 0
@@ -65,6 +70,32 @@ static func exile(household: Household, agent: Agent, life: TownLife) -> void:
 	household.banned[agent.stats.agent_id] = true
 	_send_away(household, agent, life, &"exiled")
 	life.logged.emit("", "%s把%s趕走了" % [household.building.building_name, agent.stats.display_name])
+
+
+## What a household does with one of its own caught at the pantry: &"forgiven", &"half_rations" or &"exiled".
+static func punish_thief(household: Household, thief: Agent, life: TownLife) -> StringName:
+	var keeper: Agent = household.keeper()
+	if thief == keeper:
+		for resident: Agent in household.residents:
+			if resident != thief and Household.is_living(resident) and Household.is_home(resident):
+				add_grievance(resident, SocialRules.GRIEVANCE_LEADER_THEFT, &"unfair")
+		return &"forgiven"
+	var times: int = int(household.known_thieves.get(thief.stats.agent_id, 0)) + 1
+	household.known_thieves[thief.stats.agent_id] = times
+	var harsh: int = 2
+	if keeper == null or keeper.stats.conscience >= SocialRules.FORGIVE_CONSCIENCE:
+		harsh = 0
+	elif keeper.stats.conscience >= SocialRules.HALF_RATION_CONSCIENCE:
+		harsh = 1
+	if times > 1:
+		harsh += 1
+	if harsh >= 2:
+		exile(household, thief, life)
+		return &"exiled"
+	if harsh == 1:
+		thief.half_rations_until = life.now + SocialRules.HALF_RATION_DAYS
+		return &"half_rations"
+	return &"forgiven"
 
 
 ## A hard leader short of food throws out the least respected resident who is not one of their own.

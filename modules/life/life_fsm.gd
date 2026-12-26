@@ -28,7 +28,11 @@ static func act(agent: Agent, ctx: Dictionary) -> void:
 		_stop(agent, &"SHELTERED")
 		return
 
-	if is_bedtime(agent, life, hour):
+	var night: bool = hour >= SocialRules.STEAL_HOUR or float(hour) < life.wake_hour(agent)
+	if night:
+		_consider_theft(agent, life, town, day_float, rng, danger)
+
+	if is_bedtime(agent, life, hour) and agent.task != LifePlanner.Task.STEAL:
 		_bed_down(agent, life, town, day_float)
 		return
 	agent.lodging = null
@@ -55,6 +59,8 @@ static func act(agent: Agent, ctx: Dictionary) -> void:
 			_rest(agent, life, town)
 		LifePlanner.Task.MOVE:
 			_move_house(agent, life, town, day_float)
+		LifePlanner.Task.STEAL:
+			_steal(agent, life, town, day_float, rng)
 		_:
 			_wander(agent, town, rng)
 
@@ -66,7 +72,7 @@ static func is_bedtime(agent: Agent, life: TownLife, hour: int) -> bool:
 
 ## Errands that are finished on the road, however late it gets.
 static func _is_travelling(agent: Agent) -> bool:
-	if agent.task in [LifePlanner.Task.FETCH_FOOD, LifePlanner.Task.ASK_HELP, LifePlanner.Task.MOVE]:
+	if agent.task in [LifePlanner.Task.FETCH_FOOD, LifePlanner.Task.ASK_HELP, LifePlanner.Task.MOVE, LifePlanner.Task.STEAL]:
 		return true
 	return agent.task == LifePlanner.Task.REST and agent.task_target != agent.home and agent.current_building != agent.task_target
 
@@ -103,6 +109,8 @@ static func _still_possible(agent: Agent, life: TownLife) -> bool:
 			return agent.home != null and agent.task_target != null and agent.task_target != agent.home
 		LifePlanner.Task.MOVE:
 			return agent.task_target != null and agent.task_target != agent.home
+		LifePlanner.Task.STEAL:
+			return agent.task_target != null
 		LifePlanner.Task.FARM:
 			return agent.home != null and agent.home.building_type == BuildingZone.BuildingType.FARM
 		LifePlanner.Task.REPAIR:
@@ -155,6 +163,48 @@ static func _fetch(agent: Agent, life: TownLife, town: TownMap, day_float: float
 	life.share_news(agent)
 	_finish(agent, life)
 	_stop(agent, &"IDLE_WANDER")
+
+
+## Once an evening, somebody hungry and unscrupulous enough may set out for a pantry.
+static func _consider_theft(agent: Agent, life: TownLife, town: TownMap, day_float: float, rng: RandomNumberGenerator, danger: bool) -> void:
+	# One night runs from 18:00 to the next morning.
+	var night: int = int(floor(day_float - 0.5))
+	if agent.stolen_day == night or _is_travelling(agent) or not Thievery.tempted(agent):
+		return
+	var choice: Dictionary = LifePlanner.choose(agent, life, town, day_float, rng, danger)
+	if not choice["scores"].has(LifePlanner.Task.STEAL):
+		return
+	agent.stolen_day = night
+	_finish(agent, life)
+	agent.task = LifePlanner.Task.STEAL
+	agent.task_target = choice["targets"][LifePlanner.Task.STEAL]
+
+
+static func _steal(agent: Agent, life: TownLife, town: TownMap, day_float: float, rng: RandomNumberGenerator) -> void:
+	if not agent.hauling:
+		var target: BuildingZone = agent.task_target
+		var own: bool = target == agent.home
+		if not (_at_door(agent, town, target) or (own and agent.current_building == target)):
+			_walk_to(agent, town, _door_front(town, target), &"STEAL")
+			return
+		var household: Household = life.household_of(target)
+		_look_inside(agent, household, day_float)
+		agent.stats.state_name = &"STEAL"
+		Thievery.steal(agent, household, life, rng)
+		if own or agent.home == null:
+			_finish(agent, life)
+			return
+		agent.hauling = true
+
+	if agent.home == null:
+		_finish(agent, life)
+		return
+	if not _at_door(agent, town, agent.home):
+		_walk_to(agent, town, _door_front(town, agent.home), &"GO_HOME")
+		return
+	var home: Household = life.household_of(agent.home)
+	life.store_food(home, agent)
+	_finish(agent, life)
 
 
 static func _farm(agent: Agent, town: TownMap, rng: RandomNumberGenerator) -> void:

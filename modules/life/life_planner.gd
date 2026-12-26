@@ -4,7 +4,7 @@ extends RefCounted
 ## Scores the things a survivor could do next, from their own needs, character, and knowledge.
 ## It only chooses; LifeFSM carries the choice out.
 
-enum Task { WANDER, FETCH_FOOD, FARM, REPAIR, REST, MOVE, ASK_HELP }
+enum Task { WANDER, FETCH_FOOD, FARM, REPAIR, REST, MOVE, ASK_HELP, STEAL }
 
 const DETOUR: float = 1.25
 const WALKING_HOURS_PER_DAY: float = 16.0
@@ -12,7 +12,7 @@ const WALKING_HOURS_PER_DAY: float = 16.0
 const VACANT_GUESS: float = LifeRules.CARRY_MAX
 
 
-## Returns {"task", "target" (may be null), "scores": Task -> score}.
+## Returns {"task", "target" (may be null), "scores": Task -> score, "targets": Task -> target}.
 static func choose(
 	agent: Agent,
 	life: TownLife,
@@ -80,6 +80,13 @@ static func choose(
 				+ SocialRules.MOVE_GRIEVANCE_WEIGHT * agent.stats.grievance - _penalty(agent, new_home)
 			targets[Task.MOVE] = new_home
 
+	if int(fmod(day_float, 1.0) * 24.0 + 0.001) >= SocialRules.STEAL_HOUR and Thievery.tempted(agent) and not danger_outside:
+		var mark: BuildingZone = best_mark(agent, life, town, day_float)
+		if mark != null:
+			scores[Task.STEAL] = SocialRules.STEAL_SCORE_HUNGER * hungry \
+				+ SocialRules.STEAL_SCORE_CONSCIENCE * (1.0 - agent.stats.conscience) - _penalty(agent, mark)
+			targets[Task.STEAL] = mark
+
 	var best: int = Task.WANDER
 	var best_score: float = -INF
 	for task: int in scores:
@@ -87,7 +94,7 @@ static func choose(
 		if total > best_score:
 			best_score = total
 			best = task
-	return {"task": best, "target": targets[best], "scores": scores}
+	return {"task": best, "target": targets[best], "scores": scores, "targets": targets}
 
 
 ## Walking time from `from` to `to`, in days.
@@ -129,6 +136,26 @@ static func best_neighbour(agent: Agent, town: TownMap, day_float: float) -> Bui
 			continue
 		var dist: float = agent.position.distance_squared_to(building.door_world_pos)
 		if dist < best_dist:
+			best_dist = dist
+			best = building
+	return best
+
+
+## Whose pantry to raid tonight: their own if they went short today, else the nearest lived-in home they know.
+static func best_mark(agent: Agent, life: TownLife, town: TownMap, day_float: float) -> BuildingZone:
+	var home: Household = life.household_of(agent.home)
+	if home != null and life.is_at_home(agent) and agent.meal < 1.0 - TownLife.EPSILON and home.food >= 1.0:
+		return home.building
+	var best: BuildingZone = null
+	var best_dist: float = SocialRules.STEAL_RANGE_PX * SocialRules.STEAL_RANGE_PX
+	for building: BuildingZone in town.buildings:
+		if building == agent.home or not agent.known_places.has(building.building_id) or bool(agent.known_places[building.building_id]):
+			continue
+		var last: Dictionary = agent.seen.get(building.building_id, {})
+		if not last.is_empty() and float(last["food"]) < 1.0 and day_float - float(last["day"]) < LifeRules.FORGET_DAYS:
+			continue
+		var dist: float = agent.position.distance_squared_to(building.door_world_pos)
+		if dist <= best_dist:
 			best_dist = dist
 			best = building
 	return best
