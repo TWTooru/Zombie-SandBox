@@ -130,9 +130,9 @@ func step_simulation(sim_seconds_delta: float, sim_hours_delta: float, ctx: Dict
 		if agent.climb_left > 0.0:
 			_climb(agent, dt_sec, town, grid)
 			continue
-		if agent.stats.state_name == &"SHELTERED" or agent.stats.state_name == &"BITE_INFECT" or agent.stats.state_name == &"ATTACK_DOOR" \
-				or agent.stats.state_name == &"FIGHT":
+		if agent.stats.state_name == &"SHELTERED" or agent.stats.state_name == &"BITE_INFECT" or agent.stats.state_name == &"ATTACK_DOOR":
 			continue
+		# (Someone fighting has no path, unless they are still on their way down to the fight.)
 		if agent.path.is_empty() or agent.path_index >= agent.path.size():
 			continue
 
@@ -264,6 +264,17 @@ func _climb(agent: Agent, dt_sec: float, town: TownMap, grid: SpatialGrid) -> vo
 		grid.move(agent, agent.position)
 	if agent.path_index < agent.path.size() and agent.path[agent.path_index] == agent.climb_to:
 		agent.path_index += 1
+	# Fled upstairs and got there: that will do.
+	if agent.stats.state_name == &"FLEE_TO_SHELTER" and agent.floor_index > 0 and agent.path_index >= agent.path.size() \
+			and agent.stats.role != AgentStats.Role.ZOMBIE:
+		for building: BuildingZone in town.buildings:
+			if building.floor_count > 1 and building.contains(agent.position) and building.enter(agent, true):
+				agent.current_building = building
+				agent.target_building = null
+				agent.stats.state_name = &"SHELTERED"
+				agent.path = PackedVector2Array()
+				agent.path_index = 0
+				break
 
 
 func _move_agent_substepped(agent: Agent, total_dist: float, town: TownMap, grid: SpatialGrid) -> void:
@@ -320,7 +331,7 @@ func _move_agent_substepped(agent: Agent, total_dist: float, town: TownMap, grid
 		if shelter != null and is_instance_valid(shelter) and not shelter.is_breached() and shelter.can_enter():
 			var targeting_shelter: bool = (
 				not agent.path.is_empty()
-				and shelter.contains(agent.path[agent.path.size() - 1])
+				and shelter.floor_at(agent.path[agent.path.size() - 1]) == agent.floor_index
 			)
 			var past_door: bool = (
 				shelter.contains(agent.position)

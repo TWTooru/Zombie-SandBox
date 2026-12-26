@@ -23,11 +23,15 @@ static func act(agent: Agent, ctx: Dictionary) -> void:
 
 	if agent.home != null and life.is_at_home(agent):
 		life.share_news(agent)
+	var grid: SpatialGrid = ctx.get("grid", null)
 	var house := agent.current_building as BuildingZone
+	# Anyone standing about upstairs is indoors, and counts as such.
+	if house == null and agent.floor_index > 0:
+		house = _step_indoors(agent, town)
 	if house == null:
 		_notice_places(agent, town, life, day_float)
 
-	var danger: bool = house != null and _zombie_at_door(house, ctx.get("grid", null))
+	var danger: bool = is_besieged(agent, grid)
 	if danger and not _is_desperate(agent, life):
 		_stop(agent, &"SHELTERED")
 		return
@@ -42,7 +46,7 @@ static func act(agent: Agent, ctx: Dictionary) -> void:
 			agent.lodging = null
 			_stop(agent, &"CAMP")
 			return
-		_bed_down(agent, life, town, day_float)
+		_bed_down(agent, life, town, day_float, grid)
 		return
 	agent.lodging = null
 
@@ -55,7 +59,7 @@ static func act(agent: Agent, ctx: Dictionary) -> void:
 		_decide(agent, life, town, day_float, rng, danger)
 
 	if evening and not _is_travelling(agent):
-		_go_home(agent, life, town, day_float)
+		_go_home(agent, life, town, day_float, grid)
 		return
 	match agent.task:
 		LifePlanner.Task.FETCH_FOOD, LifePlanner.Task.ASK_HELP:
@@ -65,7 +69,7 @@ static func act(agent: Agent, ctx: Dictionary) -> void:
 		LifePlanner.Task.REPAIR:
 			_repair(agent, life, town)
 		LifePlanner.Task.REST:
-			_rest(agent, life, town)
+			_rest(agent, life, town, grid)
 		LifePlanner.Task.MOVE:
 			_move_house(agent, life, town, day_float)
 		LifePlanner.Task.STEAL:
@@ -107,7 +111,7 @@ static func _pack_for_the_trip(agent: Agent, life: TownLife) -> void:
 	var home: Household = life.household_of(agent.home)
 	if home == null or agent.task_target == null:
 		return
-	var one_way: float = LifePlanner.trip_days(agent.position, agent.task_target.door_world_pos, agent.stats)
+	var one_way: float = LifePlanner.trip_days(agent.street_pos(), agent.task_target.door_world_pos, agent.stats)
 	var round_trip: float = 2.0 * one_way
 	var days: float = one_way if agent.task == LifePlanner.Task.MOVE else round_trip
 	if life.is_at_home(agent):
@@ -203,7 +207,7 @@ static func _steal(agent: Agent, life: TownLife, town: TownMap, day_float: float
 	if not agent.hauling:
 		var target: BuildingZone = agent.task_target
 		var own: bool = target == agent.home
-		if not (_at_door(agent, town, target) or (own and agent.current_building == target)):
+		if not (_at_door(agent, town, target) or (own and agent.current_building == target and agent.floor_index == 0)):
 			_walk_to(agent, town, _door_front(town, target), &"STEAL")
 			return
 		var household: Household = life.household_of(target)
@@ -277,12 +281,12 @@ static func _repair(agent: Agent, life: TownLife, town: TownMap) -> void:
 	_stop(agent, &"REPAIR_DOOR")
 
 
-static func _rest(agent: Agent, life: TownLife, town: TownMap) -> void:
+static func _rest(agent: Agent, life: TownLife, town: TownMap, grid: SpatialGrid) -> void:
 	var place: BuildingZone = agent.task_target
 	if place != agent.home and agent.current_building != place and life.household_of(place).guest_space() <= 0:
 		_finish(agent, life)
 		return
-	if not _enter(agent, place, town, &"REST"):
+	if not _enter(agent, place, town, &"REST", grid):
 		_finish(agent, life)
 
 
@@ -303,32 +307,38 @@ static func _move_house(agent: Agent, life: TownLife, town: TownMap, day_float: 
 
 static func _wander(agent: Agent, town: TownMap, rng: RandomNumberGenerator) -> void:
 	var home: BuildingZone = agent.home
-	if home != null and agent.position.distance_to(home.door_world_pos) > WANDER_LEASH_PX:
+	if home != null and agent.street_pos().distance_to(home.door_world_pos) > WANDER_LEASH_PX:
 		_walk_to(agent, town, _door_front(town, home), &"GO_HOME")
 		return
 	if agent.stats.state_name == &"IDLE_WANDER" and agent.current_building == null and agent.path_index < agent.path.size():
 		return
-	var around: Vector2 = home.door_world_pos if home != null else agent.position
+	var around: Vector2 = home.door_world_pos if home != null else agent.street_pos()
 	_walk_to(agent, town, town.random_nearby_walkable_pos(around, LifeRules.WANDER_PX, rng), &"IDLE_WANDER")
 
 
-static func _go_home(agent: Agent, life: TownLife, town: TownMap, day_float: float) -> void:
+static func _go_home(agent: Agent, life: TownLife, town: TownMap, day_float: float, grid: SpatialGrid) -> void:
 	var home: BuildingZone = agent.home
-	if home == null or home.is_breached() or not _enter(agent, home, town, &"SLEEP"):
-		_bed_down(agent, life, town, day_float)
+	if home == null or not _may_use(agent, home) or not _enter(agent, home, town, &"SLEEP", grid):
+		_bed_down(agent, life, town, day_float, grid)
 
 
 ## Sleeps where they are, at home if it is near, as somebody's guest if not, or out in the open.
-static func _bed_down(agent: Agent, life: TownLife, town: TownMap, day_float: float) -> void:
-	if agent.current_building != null:
-		_stop(agent, &"SLEEP")
+static func _bed_down(agent: Agent, life: TownLife, town: TownMap, day_float: float, grid: SpatialGrid) -> void:
+	var here := agent.current_building as BuildingZone
+	if here != null:
+		# Indoors already: stay put, unless their bed is on another floor and the way there is quiet.
+		if here.floor_count > 1 and agent.floor_index != here.floor_at(_bunk(agent, here)) and not is_besieged(agent, grid) \
+				and _may_use(agent, here):
+			_enter(agent, here, town, &"SLEEP", grid)
+		else:
+			_stop(agent, &"SLEEP")
 		return
 	if agent.lodging == null and agent.stats.state_name == &"CAMP":
 		_stop(agent, &"CAMP")
 		return
 	if agent.lodging == null or not _can_lodge(agent, life, agent.lodging):
 		agent.lodging = _find_lodging(agent, life, town)
-	if agent.lodging == null or not _enter(agent, agent.lodging, town, &"SLEEP"):
+	if agent.lodging == null or not _enter(agent, agent.lodging, town, &"SLEEP", grid):
 		agent.lodging = null
 		_stop(agent, &"CAMP")
 	elif agent.current_building == agent.lodging and agent.lodging != agent.home:
@@ -336,7 +346,7 @@ static func _bed_down(agent: Agent, life: TownLife, town: TownMap, day_float: fl
 
 
 static func _can_lodge(agent: Agent, life: TownLife, building: BuildingZone) -> bool:
-	if building.is_breached() or not building.can_enter():
+	if not _may_use(agent, building) or not building.can_enter(building.floor_at(_bunk(agent, building)) > 0):
 		return false
 	if agent.raid != null and building == (agent.raid as RaidBoard.Raid).target:
 		return false
@@ -348,50 +358,89 @@ static func _can_lodge(agent: Agent, life: TownLife, building: BuildingZone) -> 
 
 static func _find_lodging(agent: Agent, life: TownLife, town: TownMap) -> BuildingZone:
 	var home: BuildingZone = agent.home
-	if home != null and (home.contains(agent.position) or agent.position.distance_to(home.door_world_pos) <= LifeRules.NEAR_PX):
+	if home != null and (home.contains(agent.position) or agent.street_pos().distance_to(home.door_world_pos) <= LifeRules.NEAR_PX):
 		if _can_lodge(agent, life, home):
 			return home
 	var best: BuildingZone = null
 	var best_dist: float = LifeRules.NEAR_PX * LifeRules.NEAR_PX
 	for building: BuildingZone in town.buildings:
-		var dist: float = building.door_world_pos.distance_squared_to(agent.position)
+		var dist: float = building.door_world_pos.distance_squared_to(agent.street_pos())
 		if dist <= best_dist and _can_lodge(agent, life, building):
 			best_dist = dist
 			best = building
 	return best
 
 
-## Walks in through the door; true while on the way or once inside, false when there is no getting in.
-static func _enter(agent: Agent, building: BuildingZone, town: TownMap, state: StringName) -> bool:
-	if agent.current_building == building:
-		_stop(agent, state)
-		return true
-	if building.is_breached():
-		return false
-	var past_door: bool = building.contains(agent.position) \
-		and town.nav_grid.world_to_tile(agent.position) != building.door_tile
-	if past_door:
-		if not building.enter(agent):
+## A broken door leaves the floors above fit to use, not the ground floor.
+static func _may_use(agent: Agent, building: BuildingZone) -> bool:
+	return not building.is_breached() or building.floor_at(_bunk(agent, building)) > 0
+
+
+## Walks in through the door and to their floor; true while on the way or once there, false when there
+## is no getting in. Past the door they count as indoors, stairs still to climb or not.
+static func _enter(agent: Agent, building: BuildingZone, town: TownMap, state: StringName, grid: SpatialGrid) -> bool:
+	var bunk: Vector2 = _bunk(agent, building)
+	var bunk_floor: int = building.floor_at(bunk)
+	var indoors: bool = agent.current_building == building
+	if not indoors:
+		if not _may_use(agent, building):
 			return false
-		agent.current_building = building
+		# (On the ground floor of a broken building nobody counts as sheltered, only as passing through.)
+		var past_door: bool = building.contains(agent.position) \
+			and town.nav_grid.world_to_tile(agent.position) != building.door_tile
+		if past_door and (not building.is_breached() or agent.floor_index > 0):
+			if not building.enter(agent, agent.floor_index > 0):
+				return false
+			agent.current_building = building
+			indoors = true
+	# With zombies about, whatever floor they are on already will do.
+	if indoors and (agent.floor_index == bunk_floor or is_besieged(agent, grid)):
 		_stop(agent, state)
 		return true
 	var walking: StringName = &"GO_HOME" if building == agent.home else &"TRAVEL"
-	_walk_to(agent, town, _bunk(agent, building), walking)
+	_walk_to(agent, town, bunk, walking, building)
 	return true
 
 
 ## Each survivor has their own spot inside, so sleepers do not pile up on one tile.
 static func _bunk(agent: Agent, building: BuildingZone) -> Vector2:
-	if building.interior_tiles.is_empty():
+	if building.beds.is_empty():
 		return building.world_rect.get_center()
-	var tile: Vector2i = building.interior_tiles[(agent.stats.agent_id * 7) % building.interior_tiles.size()]
+	var tile: Vector2i = building.beds[(agent.stats.agent_id * 7) % building.beds.size()]
 	return (Vector2(tile) + Vector2(0.5, 0.5)) * float(TownMap.TILE_SIZE)
 
 
-static func _walk_to(agent: Agent, town: TownMap, goal: Vector2, state: StringName) -> void:
+## Puts someone who is upstairs and not yet counted as indoors into that building.
+static func _step_indoors(agent: Agent, town: TownMap) -> BuildingZone:
+	for building: BuildingZone in town.buildings:
+		if building.floor_count > 1 and building.contains(agent.position):
+			if not building.enter(agent, true):
+				return null
+			agent.current_building = building
+			return building
+	return null
+
+
+## Zombies at the front door, or on any floor between them and it.
+static func is_besieged(agent: Agent, grid: SpatialGrid) -> bool:
+	var house := agent.current_building as BuildingZone
+	if house == null or grid == null:
+		return false
+	if _zombie_at_door(house, grid):
+		return true
+	for f: int in range(agent.floor_index):
+		var room: Rect2 = house.floor_rects[f]
+		for node: Node2D in grid.query_radius(room.get_center(), room.size.length() * 0.5, AgentStats.Role.ZOMBIE):
+			var zombie := node as Agent
+			if zombie != null and zombie.stats.hp > 0.0 and not zombie.stats.is_converting and house.floor_at(zombie.position) == f:
+				return true
+	return false
+
+
+## Setting off somewhere takes them out of the building they were in, unless it is where they are going.
+static func _walk_to(agent: Agent, town: TownMap, goal: Vector2, state: StringName, staying_in: BuildingZone = null) -> void:
 	var building := agent.current_building as BuildingZone
-	if building != null:
+	if building != null and building != staying_in:
 		building.leave(agent)
 		agent.current_building = null
 	agent.target_building = null
@@ -439,7 +488,7 @@ static func _is_desperate(agent: Agent, life: TownLife) -> bool:
 ## Buildings passed on the way: whether anyone seemed to live there, and food being carried in.
 static func _notice_places(agent: Agent, town: TownMap, life: TownLife, day_float: float) -> void:
 	for building: BuildingZone in town.buildings:
-		if building.door_world_pos.distance_squared_to(agent.position) > LifeRules.NEAR_PX * LifeRules.NEAR_PX:
+		if building.door_world_pos.distance_squared_to(agent.street_pos()) > LifeRules.NEAR_PX * LifeRules.NEAR_PX:
 			continue
 		var household: Household = life.household_of(building)
 		agent.known_places[building.building_id] = household.residents.is_empty()

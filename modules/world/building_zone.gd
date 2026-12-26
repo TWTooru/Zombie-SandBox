@@ -66,20 +66,21 @@ func _prune_occupants() -> void:
 			occupants.remove_at(i)
 
 
-## Returns true if the building is intact and has room for another occupant.
-func can_enter() -> bool:
+## Returns true if the building has room for another occupant. A broken front door rules out the ground
+## floor, not the floors above it.
+func can_enter(upstairs: bool = false) -> bool:
 	_prune_occupants()
-	return not is_breached() and occupants.size() < max_occupants
+	return (upstairs or not is_breached()) and occupants.size() < max_occupants
 
 
 ## Registers an agent inside this building if capacity and door state allow.
-func enter(agent: Node2D) -> bool:
+func enter(agent: Node2D, upstairs: bool = false) -> bool:
 	if agent == null or not is_instance_valid(agent):
 		return false
 	_prune_occupants()
 	if agent in occupants:
 		return true
-	if is_breached() or occupants.size() >= max_occupants:
+	if (is_breached() and not upstairs) or occupants.size() >= max_occupants:
 		return false
 	occupants.append(agent)
 	return true

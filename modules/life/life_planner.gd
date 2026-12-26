@@ -151,9 +151,9 @@ static func best_neighbour(agent: Agent, town: TownMap, day_float: float) -> Bui
 	for building: BuildingZone in town.buildings:
 		if building == agent.home or not agent.known_places.has(building.building_id) or bool(agent.known_places[building.building_id]) \
 				or _recent(agent.known_empty, building.building_id, day_float) \
-				or trip_days(agent.position, building.door_world_pos, agent.stats) > SocialRules.ASK_TRIP_DAYS:
+				or trip_days(agent.street_pos(), building.door_world_pos, agent.stats) > SocialRules.ASK_TRIP_DAYS:
 			continue
-		var dist: float = agent.position.distance_squared_to(building.door_world_pos)
+		var dist: float = agent.street_pos().distance_squared_to(building.door_world_pos)
 		if dist < best_dist:
 			best_dist = dist
 			best = building
@@ -173,7 +173,7 @@ static func best_mark(agent: Agent, life: TownLife, town: TownMap, day_float: fl
 		var last: Dictionary = agent.seen.get(building.building_id, {})
 		if not last.is_empty() and float(last["food"]) < 1.0 and day_float - float(last["day"]) < LifeRules.FORGET_DAYS:
 			continue
-		var dist: float = agent.position.distance_squared_to(building.door_world_pos)
+		var dist: float = agent.street_pos().distance_squared_to(building.door_world_pos)
 		if dist <= best_dist:
 			best_dist = dist
 			best = building
@@ -193,7 +193,7 @@ static func best_new_home(agent: Agent, life: TownLife, town: TownMap, day_float
 			if not agent.known_places.has(building.building_id):
 				continue
 			rank = 1 if bool(agent.known_places[building.building_id]) else 2
-		var dist: float = agent.position.distance_squared_to(building.door_world_pos)
+		var dist: float = agent.street_pos().distance_squared_to(building.door_world_pos)
 		if rank < best_rank or (rank == best_rank and dist < best_dist):
 			best_rank = rank
 			best_dist = dist
@@ -206,7 +206,7 @@ static func _recent(record: Dictionary, building_id: int, day_float: float) -> b
 
 
 static func _penalty(agent: Agent, building: BuildingZone) -> float:
-	return LifeRules.TRIP_DAY_PENALTY * trip_days(agent.position, building.door_world_pos, agent.stats)
+	return LifeRules.TRIP_DAY_PENALTY * trip_days(agent.street_pos(), building.door_world_pos, agent.stats)
 
 
 static func _menders(home: Household, agent: Agent) -> int:
@@ -224,6 +224,6 @@ static func _resting_place(agent: Agent, life: TownLife, town: TownMap, house: B
 		return house
 	for hospital: BuildingZone in town.get_buildings_by_type(BuildingZone.BuildingType.HOSPITAL):
 		if not hospital.is_breached() and hospital.can_enter() and not life.household_of(hospital).banned.has(agent.stats.agent_id) \
-				and trip_days(agent.position, hospital.door_world_pos, agent.stats) <= 1.0:
+				and trip_days(agent.street_pos(), hospital.door_world_pos, agent.stats) <= 1.0:
 			return hospital
 	return house

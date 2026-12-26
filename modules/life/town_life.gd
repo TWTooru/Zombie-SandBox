@@ -492,7 +492,7 @@ func _in_hospital(agent: Agent) -> bool:
 func _place_of(agent: Agent) -> String:
 	if is_at_home(agent):
 		return agent.home.building_name
-	return town.nearest_place_name(agent.position)
+	return town.nearest_place_name(agent.street_pos())
 
 
 func _remove_resident(household: Household, agent: Agent, why: StringName) -> void:

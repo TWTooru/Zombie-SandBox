@@ -270,6 +270,11 @@ func _confront(raid: Raid, arrived: Array[Agent], day_float: float) -> void:
 		fighter.stats.state_name = &"FIGHT"
 		fighter.path = PackedVector2Array()
 		fighter.path_index = 0
+	# Those upstairs come down to just inside the door; the first round is an hour off.
+	var town: TownMap = _life().town
+	for defender: Agent in defenders:
+		if defender.floor_index > 0:
+			defender.path = town.find_path(defender.position, raid.target.get_inside_door_world_pos(), false)
 
 
 func _fight(raid: Raid, day_float: float, rng: RandomNumberGenerator) -> void:

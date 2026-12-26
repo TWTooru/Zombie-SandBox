@@ -492,7 +492,7 @@ func step_frame(real_delta: float) -> void:
 func _first_zombie_place() -> String:
 	for agent: Agent in agents:
 		if is_instance_valid(agent) and agent.stats.role == AgentStats.Role.ZOMBIE and agent.stats.hp > 0.0:
-			return town_map.nearest_place_name(agent.position)
+			return town_map.nearest_place_name(agent.street_pos())
 	return ""
 
 
@@ -657,7 +657,7 @@ func _assign_homes() -> void:
 			town_life.settle(agent, agent.current_building as BuildingZone)
 	for agent: Agent in agents:
 		if agent.stats.role != AgentStats.Role.ZOMBIE and agent.home == null:
-			var building: BuildingZone = town_life.nearest_with_space(agent.position)
+			var building: BuildingZone = town_life.nearest_with_space(agent.street_pos())
 			if building != null:
 				town_life.settle(agent, building)
 
@@ -710,7 +710,7 @@ func _update_agent_visuals(real_delta: float, is_sim_running: bool) -> void:
 				agent.stats.state_name == &"SHELTERED"
 				or agent.stats.state_name == &"BITE_INFECT"
 				or agent.stats.state_name == &"ATTACK_DOOR"
-				or agent.stats.state_name == &"FIGHT"
+				or (agent.stats.state_name == &"FIGHT" and agent.path_index >= agent.path.size())
 			)
 			if not stationary and agent.path_index < agent.path.size():
 				is_moving = true

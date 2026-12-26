@@ -56,12 +56,12 @@ static func is_living(agent: Agent) -> bool:
 		and not agent.stats.is_converting and agent.stats.hp > 0.0
 
 
-## Inside the home, or close enough to its door to eat from the pantry.
+## Inside the home on any floor, or close enough to its door to eat from the pantry.
 static func is_home(agent: Agent) -> bool:
 	if agent.home == null:
 		return false
-	return agent.home.world_rect.has_point(agent.position) \
-		or agent.position.distance_to(agent.home.door_world_pos) <= LifeRules.NEAR_PX
+	return agent.home.contains(agent.position) \
+		or agent.street_pos().distance_to(agent.home.door_world_pos) <= LifeRules.NEAR_PX
 
 
 ## Who speaks for the household right now: the leader if home, else the most respected who is.

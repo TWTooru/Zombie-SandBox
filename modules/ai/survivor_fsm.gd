@@ -34,6 +34,12 @@ const LEAVING_BONUS_PX: float = 40.0
 ## Even in a panic nobody sets off within about 70 degrees of a zombie this close.
 const BOLT_AVOID_DOT: float = 0.3
 const BOLT_AVOID_PX: float = 60.0
+## Someone upstairs takes fright at a scream this close on their own floor, if a zombie is up there with them.
+const SCREAM_PX: float = 220.0
+## Far enough to take in the whole of any upstairs room.
+const ROOM_PX: float = 640.0
+## Two points on a path further apart than this, upstairs, are a flight of stairs.
+const FLIGHT_PX: float = 150.0
 
 
 ## Evaluates and updates the survivor's AI state, combat actions, and target path.
@@ -77,7 +83,7 @@ static func _decide_survivor(agent: Agent, ctx: Dictionary) -> void:
 	var active_building: BuildingZone = null
 	if agent.current_building != null and is_instance_valid(agent.current_building) and agent.current_building is BuildingZone:
 		active_building = agent.current_building as BuildingZone
-		if active_building.is_breached():
+		if active_building.is_breached() and agent.floor_index == 0:
 			active_building.leave(agent)
 			agent.current_building = null
 			agent.target_building = null
@@ -99,6 +105,16 @@ static func _decide_survivor(agent: Agent, ctx: Dictionary) -> void:
 			zombies_within_140 += 1
 		if active_building != null and (z.current_building == active_building or active_building.contains(z.position)):
 			zombie_inside_shelter = true
+
+	if nearest_zombie == null and agent.floor_index > 0:
+		for z: Agent in _zombies_after_a_scream(agent, town, grid, sound):
+			threats.append(z)
+			visible_zombies.append(z)
+			var d_sq: float = agent.position.distance_squared_to(z.position)
+			if d_sq < nearest_dist_sq:
+				nearest_dist_sq = d_sq
+				nearest_zombie = z
+			zombie_inside_shelter = active_building != null
 
 	# Someone trading blows neither reloads nor goes after a crate; only zombies break that off.
 	var fighting: bool = life != null and agent.raid != null and agent.stats.state_name == &"FIGHT"
@@ -152,6 +168,10 @@ static func _decide_survivor(agent: Agent, ctx: Dictionary) -> void:
 		return
 
 	# No visible zombie threat
+	# Someone making for the stairs sees it through, rather than turning back the moment it is out of sight.
+	if agent.stats.state_name == &"FLEE_TO_SHELTER" and town != null and agent.path_index < agent.path.size() \
+			and town.floor_of(agent.path[agent.path.size() - 1]) != agent.floor_index:
+		return
 	if is_night and agent.stats.state_name == &"FLEE_TO_SHELTER":
 		_flee_to_shelter(agent, town, sound, rng, noise_mult, threats, visible_zombies, evacuated_building, is_night, speed_mult)
 		return
@@ -176,6 +196,25 @@ static func _decide_survivor(agent: Agent, ctx: Dictionary) -> void:
 		agent.path_index = 0
 	if agent.path.is_empty() or agent.path_index >= agent.path.size():
 		_pick_wander_path(agent, town, grid, rng)
+
+
+## The zombies on this upstairs floor, if someone nearby on it has just screamed; otherwise none.
+static func _zombies_after_a_scream(agent: Agent, town: TownMap, grid: SpatialGrid, sound: SoundManager) -> Array[Agent]:
+	var result: Array[Agent] = []
+	if town == null or grid == null or sound == null:
+		return result
+	var building: BuildingZone = _building_at(town, agent.position, null)
+	if building == null:
+		return result
+	var screamed: bool = sound.get_active_sounds().any(func(noise: Dictionary) -> bool:
+		return noise["kind"] == &"scream" and agent.position.distance_to(noise["pos"]) <= SCREAM_PX \
+			and building.floor_at(noise["pos"]) == agent.floor_index)
+	if not screamed:
+		return result
+	for node: Node2D in grid.query_radius(agent.position, ROOM_PX, AgentStats.Role.ZOMBIE):
+		if _is_living_zombie(node) and building.floor_at(node.position) == agent.floor_index:
+			result.append(node as Agent)
+	return result
 
 
 ## Walks to (or uses) a nearby crate the survivor has a use for; false when there is none to go after.
@@ -235,7 +274,7 @@ static func find_safe_shelter(
 		return null
 	var sight_radius: float = agent.stats.get_sight_radius(is_night)
 	var visible_zombies: Array[Agent] = _query_visible_zombies(agent.position, sight_radius, grid)
-	return _find_safe_shelter_from_zombies(agent.position, town, visible_zombies, excluded_building)
+	return _find_safe_shelter_from_zombies(agent.street_pos(), town, visible_zombies, excluded_building)
 
 
 static func _query_visible_zombies(pos: Vector2, sight_radius: float, grid: SpatialGrid) -> Array[Agent]:
@@ -258,16 +297,17 @@ static func is_door_reachable_first(
 	is_night: bool,
 	zombie_speed_mult: float
 ) -> bool:
-	var to_door: Vector2 = building.door_world_pos - agent.position
+	var from: Vector2 = agent.street_pos()
+	var to_door: Vector2 = building.door_world_pos - from
 	var door_dist: float = to_door.length()
 	var own_time: float = door_dist / maxf(agent.stats.get_move_speed(is_night, 1.0), 0.001)
 	for z: Agent in zombies:
 		if not _is_living_zombie(z):
 			continue
 		var zombie_speed: float = maxf(z.stats.get_move_speed(is_night, zombie_speed_mult), 0.001)
-		if z.position.distance_to(building.door_world_pos) / zombie_speed <= own_time:
+		if z.street_pos().distance_to(building.door_world_pos) / zombie_speed <= own_time:
 			return false
-		var to_zombie: Vector2 = z.position - agent.position
+		var to_zombie: Vector2 = z.street_pos() - from
 		if to_zombie.length() < door_dist and to_door.normalized().dot(to_zombie.normalized()) > 0.5:
 			return false
 	return true
@@ -407,12 +447,30 @@ static func _flee_to_shelter(
 		agent.target_building = null
 		return
 
+	# Upstairs with nothing in sight any more: stay up here.
+	if agent.floor_index > 0 and threats.is_empty():
+		var here: BuildingZone = _building_at(town, agent.position, excluded_building)
+		if here != null and here.enter(agent, true):
+			agent.current_building = here
+			agent.target_building = null
+			agent.stats.state_name = &"SHELTERED"
+			agent.path = PackedVector2Array()
+			agent.path_index = 0
+			return
+
 	# Only a cool head listens for what is behind the wall.
 	if not panics:
 		threats = threats.duplicate()
 		for z: Agent in visible_zombies:
 			if not z in threats and agent.position.distance_to(z.position) <= HEARD_THROUGH_WALLS_PX:
 				threats.append(z)
+
+	# Upstairs with a zombie on the same floor: further up, or down, or round the room.
+	if agent.floor_index > 0:
+		var room_above: BuildingZone = _building_at(town, agent.position, excluded_building)
+		if room_above != null:
+			_flee_upstairs(agent, town, room_above, threats, rng, is_night, zombie_speed_mult)
+			return
 
 	# Someone already past a door is safest staying in, whatever stands outside it.
 	var rejected: Array[BuildingZone] = []
@@ -429,7 +487,7 @@ static func _flee_to_shelter(
 		and not is_route_safe(agent, _way_out(agent, town, room), 0, threats, is_night, zombie_speed_mult)
 	)
 	for _attempt: int in range(0 if trapped else ROUTE_TRIES):
-		var shelter: BuildingZone = _find_safe_shelter_from_zombies(agent.position, town, visible_zombies, excluded_building, door_filter)
+		var shelter: BuildingZone = _find_safe_shelter_from_zombies(agent.street_pos(), town, visible_zombies, excluded_building, door_filter)
 		if shelter == null:
 			break
 		var past_door: bool = (
@@ -469,6 +527,69 @@ static func _flee_to_shelter(
 	_flee_outdoors_away_from_threat(agent, town, threats, excluded_building, rng, is_night, zombie_speed_mult)
 
 
+## Up if the stairs can be reached, down if not up, and failing both, round the room.
+static func _flee_upstairs(
+	agent: Agent,
+	town: TownMap,
+	building: BuildingZone,
+	threats: Array[Agent],
+	rng: RandomNumberGenerator,
+	is_night: bool,
+	zombie_speed_mult: float
+) -> void:
+	agent.target_building = null
+	var panics: bool = is_panicky(agent)
+	var ways: Array[PackedVector2Array] = []
+	for step: int in [1, -1]:
+		var way: PackedVector2Array = stairs_way(agent, town, building, step)
+		if way.is_empty():
+			continue
+		if not panics:
+			if _keeps_to_stairs(agent, building, way, threats, is_night, zombie_speed_mult):
+				return
+			if is_route_safe(agent, way, 0, threats, is_night, zombie_speed_mult):
+				agent.path = way
+				agent.path_index = 0
+				return
+		ways.append(way)
+	var exit_pos: Vector2 = town.nav_grid.tile_to_world(building.get_outside_door_tile())
+	ways.append_array(_ways_by_corners(agent, town, building, exit_pos, false))
+	if ways.is_empty():
+		return
+	agent.path = _bolt(agent, ways, threats, rng) if panics \
+		else _best_escape(agent, ways, threats, is_night, zombie_speed_mult)
+	agent.path_index = 0
+
+
+## True when they are already on a safe way to the same stairs, so it is not worked out afresh.
+static func _keeps_to_stairs(
+	agent: Agent,
+	building: BuildingZone,
+	way: PackedVector2Array,
+	threats: Array[Agent],
+	is_night: bool,
+	zombie_speed_mult: float
+) -> bool:
+	return agent.path_index < agent.path.size() \
+		and building.floor_at(agent.path[agent.path.size() - 1]) == building.floor_at(way[way.size() - 1]) \
+		and building.floor_at(way[way.size() - 1]) != agent.floor_index \
+		and agent.path[agent.path.size() - 1] == way[way.size() - 1] \
+		and is_route_safe(agent, agent.path, agent.path_index, threats, is_night, zombie_speed_mult)
+
+
+## The way to the stairs and one flight up (`step` 1) or down (-1); empty where there is no such floor.
+static func stairs_way(agent: Agent, town: TownMap, building: BuildingZone, step: int) -> PackedVector2Array:
+	var floor_index: int = agent.floor_index + step
+	if building.floor_count == 1 or floor_index < 0 or floor_index >= building.floor_count:
+		return PackedVector2Array()
+	return town.find_path(agent.position, town.nav_grid.tile_to_world(building.stairs[floor_index]), false)
+
+
+static func _is_flight(from: Vector2, to: Vector2) -> bool:
+	return (from.y >= TownMap.STREET_HEIGHT_PX or to.y >= TownMap.STREET_HEIGHT_PX) \
+		and from.distance_squared_to(to) > FLIGHT_PX * FLIGHT_PX
+
+
 ## A path that does not start by going back to the middle of the tile the runner is already on.
 static func _escape_path(town: TownMap, from: Vector2, to: Vector2) -> PackedVector2Array:
 	var path: PackedVector2Array = town.find_path(from, to, false)
@@ -504,6 +625,9 @@ static func is_route_safe(
 	var previous: Vector2 = agent.position
 	for i: int in range(from_index, path.size()):
 		var point: Vector2 = path[i]
+		# Only as far as the foot of the stairs: what waits on the next floor cannot be seen from here.
+		if _is_flight(previous, point):
+			return true
 		walked += previous.distance_to(point)
 		previous = point
 		var own_time: float = walked / own_speed
@@ -536,6 +660,17 @@ static func _flee_outdoors_away_from_threat(
 		if not is_route_safe(agent, exit_path, 0, threats, is_night, zombie_speed_mult):
 			var ways: Array[PackedVector2Array] = [exit_path]
 			var panics: bool = is_panicky(agent)
+			# No way out: the stairs, if they can be got to. The panic-stricken may or may not think of them.
+			var up: PackedVector2Array = stairs_way(agent, town, inside_building, 1)
+			if not up.is_empty():
+				if panics:
+					ways.append(up)
+				elif _keeps_to_stairs(agent, inside_building, up, threats, is_night, zombie_speed_mult):
+					return
+				elif is_route_safe(agent, up, 0, threats, is_night, zombie_speed_mult):
+					agent.path = up
+					agent.path_index = 0
+					return
 			ways.append_array(_ways_by_corners(agent, town, inside_building, exit_pos, not panics))
 			if panics:
 				exit_path = _bolt(agent, ways, threats, rng)
@@ -623,12 +758,17 @@ static func _ways_by_corners(agent: Agent, town: TownMap, building: BuildingZone
 			building.room_spots.append(spot)
 			building.room_exits.append(town.find_path(spot, exit_pos, false))
 	var ways: Array[PackedVector2Array] = []
+	# Upstairs rooms are laid out like the ground floor; the ways on to the door are only kept for that one.
+	var shift := Vector2.ZERO
+	if agent.floor_index > 0:
+		shift = building.floor_rects[agent.floor_index].position - building.world_rect.position
 	for i: int in range(building.room_spots.size()):
-		if building.room_spots[i].distance_to(agent.position) <= TownMap.TILE_SIZE:
+		var spot: Vector2 = building.room_spots[i] + shift
+		if spot.distance_to(agent.position) <= TownMap.TILE_SIZE:
 			continue
-		var way: PackedVector2Array = _direct_way(town, agent.position, building.room_spots[i])
+		var way: PackedVector2Array = _direct_way(town, agent.position, spot)
 		if not way.is_empty():
-			if on_to_exit:
+			if on_to_exit and agent.floor_index == 0:
 				way.append_array(building.room_exits[i])
 			ways.append(way)
 	return ways
@@ -736,9 +876,10 @@ static func _play_out(
 	var gap: float = INF
 	var first_gap: float = 0.0
 	var steps: int = roundi(CHASE_SEC / CHASE_STEP_SEC)
+	var on_stairs: float = 0.0
 	for step: int in range(steps):
 		var left: float = own_stride
-		while index < way.size() and left > 0.0:
+		while index < way.size() and left > 0.0 and not _is_flight(pos, way[index]):
 			var dist: float = pos.distance_to(way[index])
 			pos = pos.move_toward(way[index], left)
 			left -= dist
@@ -750,6 +891,11 @@ static func _play_out(
 			gap = minf(gap, chasers[j].distance_to(pos))
 		if step == 0:
 			first_gap = minf(gap, BACK_OFF_PX)
+		# Standing at the foot of the stairs: not caught by the time they are up means away.
+		if index < way.size() and _is_flight(pos, way[index]) and gap > ZombieFSM.BITE_RANGE_PX:
+			on_stairs += CHASE_STEP_SEC
+			if on_stairs >= AIScheduler.STAIR_SECONDS:
+				return minf(closest, gap) + 0.25 * gap + finish_bonus
 		if gap <= ZombieFSM.BITE_RANGE_PX:
 			# Already within reach at the start: what counts is getting clear, not that first moment.
 			if step > 1:

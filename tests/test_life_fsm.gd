@@ -137,6 +137,7 @@ func _test_packing_to_move() -> void:
 	_resident(from)
 	_set_food(from, 100.0)
 	mover.stats.grievance = 100.0
+	mover.stats.trust = 1.0  # sure enough of strangers to think moving worth the walk
 	_run_hours(1.4)
 	_runner.assert_eq(mover.task, LifePlanner.Task.MOVE, "a mover packs for the road: sets out")
 	_runner.assert_true(mover.stats.carried_food >= 0.5, "a mover packs for the road (%.1f)" % mover.stats.carried_food)
@@ -370,6 +371,9 @@ func _test_crate_first() -> void:
 	_set_food(house, 0.0)
 	var drop: SupplyDrop = _supplies.add_drop(SupplyDrop.Kind.WEAPON, porter.position + Vector2(48.0, 0.0))
 	drop.position = _town.random_nearby_walkable_pos(porter.position, 120.0, _rng)
+	# Far enough that it is still on the ground when we look.
+	while drop.position.distance_to(porter.position) < 64.0:
+		drop.position = _town.random_nearby_walkable_pos(porter.position, 120.0, _rng)
 	_run_hours(1.4)
 	_runner.assert_eq(porter.stats.state_name, &"FETCH_SUPPLY", "crate still comes first")
 	_run_hours(8.0)

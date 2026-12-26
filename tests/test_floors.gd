@@ -34,6 +34,14 @@ func run(runner: Node) -> bool:
 	_test_zombies_hear_upstairs()
 	_test_zombies_wander_upstairs()
 	_test_shut_in_zombies()
+	_test_flee_to_stairs()
+	_test_flee_between_floors()
+	_test_upstairs_calm()
+	_test_sleeping_upstairs()
+	_test_upstairs_is_home()
+	_test_distances_from_street()
+	_test_hiding_upstairs()
+	_test_defenders_come_down()
 
 	_town.free()
 	return true
@@ -562,3 +570,322 @@ func _test_shut_in_zombies() -> void:
 	_runner.assert_true(not escaped, "and none of them gets through it while it holds")
 	_end(ctx)
 	_town.repair_building_door(hospital)
+
+
+## The same world with everyday life switched on, so people sleep, eat, and decide things.
+func _town_world(hour: int = 10) -> Dictionary:
+	var ctx: Dictionary = _world()
+	var life := TownLife.new()
+	life.setup(_town, ctx["rng"])
+	life.accident_chance = 0.0
+	life.score_noise = 0.0
+	ctx["life"] = life
+	ctx["hour"] = hour
+	ctx["day_float"] = 2.0 + hour / 24.0
+	return ctx
+
+
+func _end_town(ctx: Dictionary) -> void:
+	for agent: Agent in ctx["agents"]:
+		if agent.current_building != null:
+			(agent.current_building as BuildingZone).leave(agent)
+	_end(ctx)
+	for building: BuildingZone in _town.buildings:
+		building.occupants.clear()
+		_town.repair_building_door(building)
+
+
+## A spot on floor `f` of a building, by tiles from its top-left corner.
+func _spot(building: BuildingZone, tile: Vector2i, f: int = 0) -> Vector2:
+	return _town.place_at(_centre(building.tile_rect.position + tile), f)
+
+
+func _stair_of(building: BuildingZone, f: int = 0) -> Vector2:
+	return _centre(building.stairs[f])
+
+
+## A walkable spot `px` from `from` towards `to`.
+func _between(from: Vector2, to: Vector2, px: float) -> Vector2:
+	var tile: Vector2i = _town.nav_grid.world_to_tile(from.move_toward(to, px))
+	for step: Vector2i in [Vector2i.ZERO, Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+		if not _town.nav_grid.human_astar.is_point_solid(tile + step):
+			return _centre(tile + step)
+	return _centre(tile)
+
+
+## A zombie that stays where it is put.
+func _lurker(ctx: Dictionary, pos: Vector2) -> Agent:
+	var zombie: Agent = _add(ctx, AgentStats.Role.ZOMBIE, pos)
+	ctx["sched"].unregister_agent(zombie)
+	return zombie
+
+
+func _inside_door(building: BuildingZone) -> Vector2:
+	return building.get_inside_door_world_pos()
+
+
+func _goes_upstairs(path: PackedVector2Array) -> bool:
+	for point: Vector2 in path:
+		if _town.floor_of(point) > 0:
+			return true
+	return false
+
+
+func _test_flee_to_stairs() -> void:
+	for building_name: String in ["中央醫院", "市區警局"]:
+		var building: BuildingZone = _named(building_name)
+		var door: Vector2 = _inside_door(building)
+		var middle: Vector2 = _between(door, _stair_of(building), 90.0)
+
+		# Zombie in the doorway, stairs free.
+		var ctx: Dictionary = _town_world()
+		_town.damage_building_door(building, building.door_hp)
+		var me: Agent = _add(ctx, AgentStats.Role.CIVILIAN, middle)
+		_lurker(ctx, door)
+		var seconds: float = 0.0
+		while seconds < 20.0 and not (me.floor_index == 1 and me.stats.state_name == &"SHELTERED"):
+			_run_for(ctx, 0.1)
+			seconds += 0.1
+		_runner.assert_eq([me.floor_index, me.stats.state_name, me.current_building], [1, &"SHELTERED", building],
+			"%s: with the door blocked and the stairs free, a cool head goes up and stays" % building_name)
+		_run_for(ctx, 3.0)
+		_runner.assert_eq(me.floor_index, 1, "%s: and does not come down while the zombie is there" % building_name)
+		_end_town(ctx)
+
+		# Zombie between them and the stairs, door free: out they go.
+		ctx = _town_world()
+		_town.damage_building_door(building, building.door_hp)
+		me = _add(ctx, AgentStats.Role.CIVILIAN, _between(door, _stair_of(building), 40.0))
+		_lurker(ctx, _between(door, _stair_of(building), 110.0))
+		var climbed: bool = false
+		for _i: int in range(80):
+			_run_for(ctx, 0.1)
+			climbed = climbed or me.floor_index > 0
+		_runner.assert_true(not climbed and not building.contains(me.position), "%s: with the door free they run outside" % building_name)
+		_end_town(ctx)
+
+		# Both blocked, from where both zombies can be seen.
+		ctx = _town_world()
+		_town.damage_building_door(building, building.door_hp)
+		middle = _between(door, _stair_of(building), minf(145.0, door.distance_to(_stair_of(building)) * 0.47))
+		me = _add(ctx, AgentStats.Role.CIVILIAN, middle)
+		_lurker(ctx, door)
+		_lurker(ctx, _between(_stair_of(building), middle, 24.0))
+		SurvivorFSM.decide(me, ctx)
+		_runner.assert_true(not me.path.is_empty() and not _goes_upstairs(me.path),
+			"%s: with door and stairs both blocked they dodge about the room" % building_name)
+		# The panic-stricken shun the nearest zombie, so leave only the one at the door for them.
+		ctx["grid"].remove(ctx["agents"][2])
+		var tried_stairs: int = 0
+		for _i: int in range(40):
+			var jumpy: Agent = _add(ctx, AgentStats.Role.CIVILIAN, middle, 0.3)
+			jumpy.stats.state_name = &"FLEE_TO_SHELTER"  # over the first shock
+			SurvivorFSM.decide(jumpy, ctx)
+			tried_stairs += int(_goes_upstairs(jumpy.path))
+		_runner.assert_true(tried_stairs > 0 and tried_stairs < 40, "%s: the panic-stricken sometimes bolt for the stairs (%d in 40)" % [building_name, tried_stairs])
+		_end_town(ctx)
+
+
+func _test_flee_between_floors() -> void:
+	var hospital: BuildingZone = _named("中央醫院")
+	for case: Array in [[1, 2, "a free third floor"], [2, 1, "the top floor, so down"]]:
+		var from: int = case[0]
+		var ctx: Dictionary = _town_world()
+		var me_spot: Vector2 = _town.place_at(_between(_stair_of(hospital), hospital.world_rect.get_center(), 48.0), from)
+		var me: Agent = _add(ctx, AgentStats.Role.CIVILIAN, me_spot)
+		_lurker(ctx, _town.place_at(_between(_stair_of(hospital), hospital.world_rect.get_center(), 130.0), from))
+		SurvivorFSM.decide(me, ctx)
+		var end: Vector2 = me.path[me.path.size() - 1] if not me.path.is_empty() else me.position
+		_runner.assert_eq(_town.floor_of(end), case[1], "a zombie on their floor: %s" % case[2])
+		# (Once there they are free to go about again, so look the moment the floor changes.)
+		for _i: int in range(80):
+			if me.floor_index == from:
+				_run_for(ctx, 0.1)
+		_runner.assert_eq(me.floor_index, case[1], "and they get there (%s)" % case[2])
+		_end_town(ctx)
+
+
+## Who upstairs is afraid of what.
+func _test_upstairs_calm() -> void:
+	var hospital: BuildingZone = _named("中央醫院")
+	var far_corner: Vector2 = _spot(hospital, Vector2i(24, 15), 1)
+	var corner: Vector2 = _spot(hospital, Vector2i(2, 2), 1)
+	var ctx: Dictionary = _town_world()
+	var me: Agent = _add(ctx, AgentStats.Role.CIVILIAN, corner)
+	hospital.enter(me, true)
+	me.current_building = hospital
+	me.stats.state_name = &"SHELTERED"
+
+	_town.damage_building_door(hospital, hospital.door_hp)
+	SurvivorFSM.decide(me, ctx)
+	_runner.assert_true(me.stats.state_name != &"FLEE_TO_SHELTER" and me.floor_index == 1, "a broken front door does not stir anyone upstairs")
+
+	var zombie: Agent = _lurker(ctx, far_corner)
+	SurvivorFSM.decide(me, ctx)
+	_runner.assert_true(me.stats.state_name != &"FLEE_TO_SHELTER", "nor does a zombie they cannot see on their own floor")
+	ctx["sound"].emit_noise(corner + Vector2(40, 0), &"scream")
+	SurvivorFSM.decide(me, ctx)
+	_runner.assert_eq(me.stats.state_name, &"FLEE_TO_SHELTER", "until someone near them screams")
+
+	ctx["sound"].clear()
+	_move_to(ctx, zombie, _spot(hospital, Vector2i(2, 2)))
+	hospital.enter(me, true)
+	me.current_building = hospital
+	me.stats.state_name = &"SHELTERED"
+	me.path = PackedVector2Array()
+	ctx["sound"].emit_noise(corner + Vector2(40, 0), &"scream")
+	SurvivorFSM.decide(me, ctx)
+	_runner.assert_true(me.stats.state_name != &"FLEE_TO_SHELTER", "a scream with no zombie on the floor is only noise")
+
+	ctx["sound"].clear()
+	_move_to(ctx, zombie, corner + Vector2(48, 0))
+	SurvivorFSM.decide(me, ctx)
+	_runner.assert_eq([me.stats.state_name, me.current_building], [&"FLEE_TO_SHELTER", null], "a zombie on their floor sends them running")
+	_end_town(ctx)
+
+
+func _test_sleeping_upstairs() -> void:
+	var hospital: BuildingZone = _named("中央醫院")
+	var ctx: Dictionary = _town_world(22)
+	var life: TownLife = ctx["life"]
+	for i: int in range(12):
+		var resident: Agent = _add(ctx, AgentStats.Role.CIVILIAN, hospital.get_outside_door_world_pos() + Vector2(i % 4 * 6, 8))
+		life.settle(resident, hospital)
+	_run_for(ctx, 60.0)
+	var floors: Array = [0, 0, 0]
+	var asleep: int = 0
+	for agent: Agent in ctx["agents"]:
+		floors[agent.floor_index] += 1
+		asleep += int(agent.stats.state_name == &"SLEEP" and agent.current_building == hospital)
+	_runner.assert_eq([asleep, floors], [12, [4, 4, 4]], "at night they go to their own beds on all three floors")
+
+	# The door goes: upstairs carries on sleeping, downstairs beds are no use.
+	_town.damage_building_door(hospital, hospital.door_hp)
+	var upstairs: int = 0
+	var downstairs: int = 0
+	for agent: Agent in ctx["agents"]:
+		if agent.floor_index > 0:
+			LifeFSM.act(agent, ctx)
+			upstairs += int(agent.stats.state_name == &"SLEEP" and agent.current_building == hospital)
+		else:
+			hospital.leave(agent)
+			agent.current_building = null
+			agent.lodging = null
+			LifeFSM.act(agent, ctx)
+			downstairs += int(agent.current_building == hospital)
+	_runner.assert_eq([upstairs, downstairs], [8, 0], "behind a broken door upstairs sleeps on and the ground floor does not")
+	var late: Agent = _add(ctx, AgentStats.Role.CIVILIAN, hospital.get_outside_door_world_pos())
+	while hospital.floor_at(_centre(hospital.beds[(late.stats.agent_id * 7) % hospital.beds.size()])) == 0:
+		late.stats.agent_id += 1
+	life.settle(late, hospital)
+	_run_for(ctx, 40.0)
+	_runner.assert_true(late.floor_index > 0 and late.current_building == hospital and late.stats.state_name == &"SLEEP",
+		"and someone coming home late still goes up to bed")
+	_end_town(ctx)
+
+
+func _test_upstairs_is_home() -> void:
+	var hospital: BuildingZone = _named("中央醫院")
+	var ctx: Dictionary = _town_world(8)
+	var life: TownLife = ctx["life"]
+	var up: Agent = _add(ctx, AgentStats.Role.CIVILIAN, _spot(hospital, Vector2i(12, 9), 2))
+	life.settle(up, hospital)
+	_runner.assert_true(Household.is_home(up), "on any floor of their home someone is at home")
+	up.stats.hunger = 1.0
+	up.next_wake = 2.3
+	life.household_of(hospital).food = 50.0
+	life.tick(ctx["agents"], 2.4, 1.0, ctx["rng"])
+	_runner.assert_true(up.ate_day == 2 and up.stats.hunger < 1.0 and life.household_of(hospital).food < 50.0, "and eats breakfast upstairs")
+	var defence: float = life.raid_board.defence(life.household_of(hospital))
+	_move_to(ctx, up, _spot(hospital, Vector2i(12, 9)))
+	_runner.assert_eq(defence, life.raid_board.defence(life.household_of(hospital)), "and counts towards its defence")
+	_runner.assert_true(defence > 0.0, "which is something")
+
+	var house: BuildingZone = _town.get_buildings_by_type(BuildingZone.BuildingType.HOUSE)[0]
+	for other: BuildingZone in _town.get_buildings_by_type(BuildingZone.BuildingType.HOUSE):
+		if other.door_world_pos.distance_to(hospital.door_world_pos) > house.door_world_pos.distance_to(hospital.door_world_pos):
+			house = other
+	var away: Agent = _add(ctx, AgentStats.Role.CIVILIAN, _spot(hospital, Vector2i(12, 9), 1))
+	life.settle(away, house)
+	_runner.assert_true(not Household.is_home(away), "upstairs somewhere else is not at home")
+	_end_town(ctx)
+
+
+## Two places above one another are the same distance from everything across town.
+func _test_distances_from_street() -> void:
+	var hospital: BuildingZone = _named("中央醫院")
+	var ctx: Dictionary = _town_world(19)
+	var life: TownLife = ctx["life"]
+	var me: Agent = _add(ctx, AgentStats.Role.CIVILIAN, _spot(hospital, Vector2i(12, 9)))
+	life.settle(me, hospital)
+	me.stats.hunger = 6.0
+	me.stats.conscience = 0.1
+	life.household_of(hospital).food = 0.0
+	for building: BuildingZone in _town.buildings:
+		me.known_places[building.building_id] = false
+		me.seen[building.building_id] = {"food": 20.0, "people": 3, "day": 2.0}
+	var below: Dictionary = LifePlanner.choose(me, life, _town, ctx["day_float"], ctx["rng"], false)
+	_move_to(ctx, me, _spot(hospital, Vector2i(12, 9), 2))
+	var above: Dictionary = LifePlanner.choose(me, life, _town, ctx["day_float"], ctx["rng"], false)
+	_runner.assert_eq([above["scores"], above["targets"]], [below["scores"], below["targets"]], "upstairs they weigh the same errands the same way")
+	_runner.assert_true(below["scores"].size() >= 3, "with several errands to weigh (%s)" % [below["scores"]])
+	_runner.assert_eq(life.nearest_with_space(me.street_pos()), life.nearest_with_space(_spot(hospital, Vector2i(12, 9))), "and find the same neighbour")
+	_end_town(ctx)
+
+
+## Review focus 3: zombies downstairs, nobody comes down for no reason, but hunger will drive them out.
+func _test_hiding_upstairs() -> void:
+	var police: BuildingZone = _named("市區警局")
+	var ctx: Dictionary = _town_world(10)
+	var life: TownLife = ctx["life"]
+	_town.damage_building_door(police, police.door_hp)
+	var me: Agent = _add(ctx, AgentStats.Role.CIVILIAN, _spot(police, Vector2i(9, 6), 1))
+	life.settle(me, police)
+	life.household_of(police).food = 20.0
+	_lurker(ctx, _spot(police, Vector2i(5, 5)))
+	var flights: int = 0
+	var was: int = me.floor_index
+	for _i: int in range(600):
+		_run_for(ctx, 0.1)
+		flights += int(me.floor_index != was)
+		was = me.floor_index
+	_runner.assert_eq([flights, me.stats.state_name], [0, &"SHELTERED"], "with a zombie below they sit tight upstairs")
+	_runner.assert_true(LifeFSM.is_besieged(me, ctx["grid"]), "which is to be besieged")
+
+	me.stats.hunger = LifeRules.HUNGRY
+	me.stats.carried_food = 0.0
+	life.household_of(police).food = 0.0
+	var seconds: float = 0.0
+	while me.floor_index > 0 and seconds < 30.0:
+		_run_for(ctx, 0.1)
+		seconds += 0.1
+	_runner.assert_eq(me.floor_index, 0, "but hunger with nothing in the house drives them down")
+	_end_town(ctx)
+
+
+func _test_defenders_come_down() -> void:
+	var police: BuildingZone = _named("市區警局")
+	var ctx: Dictionary = _town_world(12)
+	var life: TownLife = ctx["life"]
+	var guard: Agent = _add(ctx, AgentStats.Role.ARMED, _spot(police, Vector2i(9, 6), 1))
+	life.settle(guard, police)
+	guard.stats.nerve = 0.95
+	police.enter(guard, true)
+	guard.current_building = police
+	var house: BuildingZone = _town.get_buildings_by_type(BuildingZone.BuildingType.HOUSE)[0]
+	var raid := RaidBoard.Raid.new()
+	raid.home = house
+	raid.target = police
+	for i: int in range(3):
+		var raider: Agent = _add(ctx, AgentStats.Role.CIVILIAN, police.get_outside_door_world_pos() + Vector2(i * 4, 0))
+		life.settle(raider, house)
+		raider.raid = raid
+		raid.party.append(raider)
+	raid.captain = raid.party[0]
+	life.raid_board.raids.append(raid)
+	life.raid_board._confront(raid, raid.party.duplicate(), 2.5)
+	_runner.assert_eq([raid.phase, guard.stats.state_name], [RaidBoard.Phase.FIGHTING, &"FIGHT"], "the guard upstairs joins the fight")
+	_run_for(ctx, 20.0)
+	_runner.assert_eq(guard.floor_index, 0, "and comes down")
+	_runner.assert_true(guard.position.distance_to(_inside_door(police)) <= 20.0, "to the inside of the door")
+	_end_town(ctx)
