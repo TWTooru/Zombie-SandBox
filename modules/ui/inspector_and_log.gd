@@ -241,10 +241,11 @@ func refresh_inspected_agent() -> void:
 	if stats.role == AgentStats.Role.ARMED:
 		record += "｜彈藥 %d / %d" % [stats.ammo, stats.max_ammo]
 	lines.append(record)
-	var traits: String = "體能:%.2f 膽量:%.2f 技巧:%.2f 信任:%.2f" % [stats.fitness, stats.nerve, stats.skill, stats.trust]
+	lines.append("體能:%.2f 膽量:%.2f 技巧:%.2f" % [stats.fitness, stats.nerve, stats.skill])
+	var character: String = "信任:%.2f" % stats.trust
 	if is_human:
-		traits += " 良心:%.2f" % stats.conscience
-	lines.append(traits)
+		character += " 良心:%.2f" % stats.conscience
+	lines.append(character)
 	_inspector_details.text = "\n".join(lines)
 
 

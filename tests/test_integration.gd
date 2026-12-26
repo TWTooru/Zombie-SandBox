@@ -670,6 +670,9 @@ func _test_why(runner: Node, packed: PackedScene) -> void:
 	card = panel._inspector_details.text
 	for part: String in ["對頭目不滿 62", "分糧不公", "良心:0.35"]:
 		runner.assert_true(card.contains(part), "resident card shows the grudge: %s\n%s" % [part, card])
+	await runner.get_tree().process_frame
+	await runner.get_tree().process_frame
+	runner.assert_eq(panel._inspector_details.get_line_count(), card.split("\n").size(), "cards fit the panel: no line of a resident's card wraps")
 
 	panel.inspect_building(house)
 	card = panel._inspector_details.text
