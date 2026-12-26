@@ -26,6 +26,8 @@ const WAKE_TO: float = 7.0
 const HOME_HOUR: int = 18
 const CAMP_HOUR: int = 21
 const NEAR_PX: float = 240.0
+## Idling stays this close to the home door, so the walk back fits in an evening.
+const WANDER_PX: float = 120.0
 const FORGET_DAYS: float = 10.0
 
 # Opening stock

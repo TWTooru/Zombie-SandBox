@@ -24,6 +24,11 @@ var task_target: BuildingZone = null
 var known_empty: Dictionary = {}
 var refused: Dictionary = {}
 var known_places: Dictionary = {}
+var decided_day: int = -1
+## Fetching: true on the way back.
+var hauling: bool = false
+var lodging: BuildingZone = null
+var life_spot: Vector2 = Vector2.ZERO
 var attack_cooldown: float = 0.0
 var reload_accum: float = 0.0
 var cached_goal_tile: Vector2i = Vector2i(-1, -1)
@@ -54,6 +59,10 @@ func setup(id: int, initial_role: int, rng: RandomNumberGenerator) -> void:
 	known_empty = {}
 	refused = {}
 	known_places = {}
+	decided_day = -1
+	hauling = false
+	lodging = null
+	life_spot = Vector2.ZERO
 	attack_cooldown = 0.0
 	reload_accum = 0.0
 	cached_goal_tile = Vector2i(-1, -1)

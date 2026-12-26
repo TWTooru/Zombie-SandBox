@@ -244,6 +244,9 @@ func _move_agent_substepped(agent: Agent, total_dist: float, town: TownMap, grid
 					clamped = town.nav_grid.clamp_to_walkable(Vector2(agent.position.x, target_pos.y), agent.position, is_zombie)
 			target_pos = clamped
 		agent.position = target_pos
+		# Walked up to the waypoint: count it even if jostling left them a pixel short.
+		if step_len >= dist:
+			agent.path_index += 1
 
 	if grid != null:
 		grid.move(agent, agent.position)

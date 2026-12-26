@@ -37,6 +37,7 @@ static func _decide_survivor(agent: Agent, ctx: Dictionary) -> void:
 	var is_night: bool = bool(ctx.get("is_night", false))
 	var rng: RandomNumberGenerator = ctx.get("rng", null) as RandomNumberGenerator
 
+	var life: TownLife = ctx.get("life", null) as TownLife
 	var infinite_ammo: bool = cfg.infinite_ammo if cfg != null else false
 	var noise_mult: float = cfg.noise_multiplier if cfg != null else 1.0
 	var acc_mult: float = cfg.weapon_accuracy_multiplier if cfg != null else 1.0
@@ -94,19 +95,20 @@ static func _decide_survivor(agent: Agent, ctx: Dictionary) -> void:
 				and not infinite_ammo
 				and agent.stats.ammo < agent.stats.max_ammo
 			)
-			if reloading_in_armory or is_night or nearest_zombie != null:
+			if reloading_in_armory or (is_night and life == null) or nearest_zombie != null:
 				agent.target_building = null
 				agent.stats.state_name = &"SHELTERED"
 				agent.path = PackedVector2Array()
 				agent.path_index = 0
 				return
-			# Daytime and safe outside: exit shelter to roam
-			active_building.leave(agent)
-			agent.current_building = null
-			agent.target_building = null
-			agent.stats.state_name = &"IDLE_WANDER"
-			agent.path = PackedVector2Array()
-			agent.path_index = 0
+			if life == null:
+				# Daytime and safe outside: exit shelter to roam
+				active_building.leave(agent)
+				agent.current_building = null
+				agent.target_building = null
+				agent.stats.state_name = &"IDLE_WANDER"
+				agent.path = PackedVector2Array()
+				agent.path_index = 0
 
 	if nearest_zombie != null:
 		var has_usable_ammo: bool = agent.stats.ammo > 0 or infinite_ammo
@@ -129,7 +131,16 @@ static func _decide_survivor(agent: Agent, ctx: Dictionary) -> void:
 		return
 
 	var was_fetching: bool = agent.stats.state_name == &"FETCH_SUPPLY"
-	if _fetch_supplies(agent, town, ctx.get("supplies", null) as SupplyManager):
+	var asleep: bool = life != null and LifeFSM.is_bedtime(agent, life, int(ctx.get("hour", 12)))
+	if not (asleep and agent.current_building != null) and _fetch_supplies(agent, town, ctx.get("supplies", null) as SupplyManager):
+		var inside := agent.current_building as BuildingZone
+		if inside != null:
+			inside.leave(agent)
+			agent.current_building = null
+		return
+
+	if life != null:
+		LifeFSM.act(agent, ctx)
 		return
 
 	agent.target_building = null

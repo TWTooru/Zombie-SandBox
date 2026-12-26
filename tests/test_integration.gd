@@ -75,6 +75,7 @@ func run(runner: Node) -> bool:
 	_test_peaceful_start(runner, packed)
 	_test_infected_start(runner, packed)
 	_test_outbreak_in_a_peaceful_town(runner, packed)
+	_test_town_life(runner, packed)
 	_test_regional_start(runner, packed)
 	_test_world_outlives_outcome(runner, packed)
 	_test_crates_in_main_scene(runner, packed)
@@ -141,6 +142,114 @@ func _test_outbreak_in_a_peaceful_town(runner: Node, packed: PackedScene) -> voi
 	runner.assert_true(sim.hud.get_outcome_text().contains("疫情肅清"), "eradication resets evolution: banner")
 	runner.assert_eq(sim.evolution_manager.unlocked_tier, 0, "eradication resets evolution")
 	sim.free()
+
+
+func _humans(sim: MainSimulation) -> Array[Agent]:
+	var result: Array[Agent] = []
+	for a: Agent in sim.agents:
+		if a.stats.role != AgentStats.Role.ZOMBIE and a.stats.hp > 0.0 and not a.stats.is_converting:
+			result.append(a)
+	return result
+
+
+func _fits_capacity(sim: MainSimulation) -> bool:
+	for b: BuildingZone in sim.town_map.buildings:
+		if sim.town_life.household_of(b).residents.size() > b.max_occupants:
+			return false
+	return true
+
+
+func _fresh_sim(runner: Node, packed: PackedScene, population: int = 450) -> MainSimulation:
+	SimConfig.reset_to_defaults()
+	SimConfig.initial_population = population
+	SimConfig.sim_speed = 10.0
+	var sim: MainSimulation = packed.instantiate()
+	runner.add_child(sim)
+	return sim
+
+
+func _test_town_life(runner: Node, packed: PackedScene) -> void:
+	var sim := _fresh_sim(runner, packed)
+	var all_housed := true
+	for a: Agent in _humans(sim):
+		all_housed = all_housed and a.home != null
+	runner.assert_true(all_housed, "everyone starts with a home")
+	runner.assert_true(_fits_capacity(sim), "everyone starts with a home: no house over capacity")
+
+	_advance_hours(sim, 45)  # Day 2 23:00
+	var indoors := 0
+	var settled := 0
+	for a: Agent in _humans(sim):
+		if a.stats.state_name in [&"TRAVEL", &"HAUL", &"CAMP"]:
+			continue
+		settled += 1
+		if a.current_building != null:
+			indoors += 1
+	runner.assert_true(settled > 100 and float(indoors) / float(settled) >= 0.9, "night empties the streets (%d/%d)" % [indoors, settled])
+
+	var crowded: Household = null
+	for b: BuildingZone in sim.town_map.buildings:
+		var household: Household = sim.town_life.household_of(b)
+		if crowded == null or household.residents.size() > crowded.residents.size():
+			crowded = household
+	var victim: Agent = crowded.residents[0]
+	victim.apply_bite_or_damage(0.0, true, 1.0, null)
+	_advance_hours(sim, 12)
+	var clean := true
+	for a: Agent in crowded.residents:
+		clean = clean and is_instance_valid(a) and a.stats.role != AgentStats.Role.ZOMBIE and a.stats.hp > 0.0
+	runner.assert_true(clean, "infecting a full house is safe")
+	sim.free()
+
+	sim = _fresh_sim(runner, packed, 1000)
+	var camped := false
+	for _i in range(5):
+		_advance_hours(sim, 22)
+		for a: Agent in sim.agents:
+			camped = camped or a.stats.state_name == &"CAMP"
+		_advance_hours(sim, 2)
+		for a: Agent in sim.agents:
+			camped = camped or a.stats.state_name == &"CAMP"
+	runner.assert_true(camped, "a thousand people is safe: some sleep rough")
+	runner.assert_true(_fits_capacity(sim), "a thousand people is safe: no house over capacity")
+	sim.free()
+
+	sim = _fresh_sim(runner, packed, 120)
+	var before: Array[Agent] = sim.agents.duplicate()
+	sim.god_toolbar.select(GodPowers.Power.SEND_SURVIVORS)
+	sim.cast_at(_empty_spot(sim))
+	_advance_hours(sim, 240)
+	var newcomers_housed := 0
+	for a: Agent in sim.agents:
+		if not (a in before) and a.home != null:
+			newcomers_housed += 1
+	runner.assert_true(newcomers_housed >= 8, "sent survivors find homes (%d)" % newcomers_housed)
+	sim.free()
+
+	sim = _fresh_sim(runner, packed)
+	_advance_hours(sim, 24 * 4)
+	sim.start_new_simulation()
+	var residents := 0
+	var pending := 0
+	var stored := 0.0
+	for b: BuildingZone in sim.town_map.buildings:
+		var household: Household = sim.town_life.household_of(b)
+		residents += household.residents.size()
+		pending += household.incoming.size()
+		stored += household.food
+	runner.assert_eq(residents, int(sim.get_population_counts()["humans"]), "restart mid-journey is safe: residents")
+	runner.assert_eq(pending, 0, "restart mid-journey is safe: nothing on the way")
+	runner.assert_true(absf(stored - sim.town_life.initial_food) < 0.01, "restart mid-journey is safe: fresh stores")
+	_advance_hours(sim, 48)
+	sim.free()
+
+	var stories: Array = []
+	for _run in range(2):
+		sim = _fresh_sim(runner, packed, 200)
+		_advance_hours(sim, 24 * 15)
+		stories.append([sim.get_population_counts()["humans"], sim.town_life.total_food(sim.agents), sim.dead_count])
+		sim.free()
+	runner.assert_eq(stories[0], stories[1], "same seed, same story")
 
 
 ## Default view, outbreak locations, and how the starting population spreads over the region.

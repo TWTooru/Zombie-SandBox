@@ -16,6 +16,7 @@ func run(runner: Node) -> bool:
 
 	_test_door_choice()
 	_test_group()
+	_test_crowded_waypoint()
 
 	_town.free()
 	return true
@@ -96,3 +97,19 @@ func _test_group() -> void:
 		agent.free()
 	for b: BuildingZone in _town.buildings:
 		b.repair_door()
+
+
+## Being jostled must not leave someone circling a waypoint they have walked to.
+func _test_crowded_waypoint() -> void:
+	var grid := SpatialGrid.new(64.0)
+	var sched := AIScheduler.new()
+	var corner: Vector2 = _town.nav_grid.tile_to_world(Vector2i(90, 47))
+	var walker := _agent(AgentStats.Role.CIVILIAN, corner - Vector2(4.0, 0.0), grid)
+	var bystander := _agent(AgentStats.Role.CIVILIAN, corner + Vector2(3.0, 2.0), grid)
+	walker.stats.fitness = 0.5  # 48px a second: 4.8px in one sub-step
+	sched.register_agent(walker)
+	walker.path = PackedVector2Array([corner, corner + Vector2(0.0, -48.0)])
+	sched.step_simulation(0.1, 0.0, {"town": _town, "grid": grid, "rng": _rng})
+	_runner.assert_eq(walker.path_index, 1, "a jostled walker still passes the waypoint")
+	walker.free()
+	bystander.free()

@@ -27,6 +27,7 @@ var hud: TopBarHUD = null
 var param_drawer: ParamDrawer = null
 var inspector_and_log: InspectorAndLog = null
 var dead_count: int = 0
+var town_life: TownLife = null
 
 var _agents_container: Node2D = null
 var _ui_layer: CanvasLayer = null
@@ -128,6 +129,7 @@ func _remove_dead(dead_agents: Array[Agent]) -> void:
 		dead_count += 1
 		agents.erase(dead_agent)
 		if is_instance_valid(dead_agent):
+			town_life.forget(dead_agent)
 			if camera.followed_agent == dead_agent:
 				camera.clear_follow()
 			if debug_overlay.selected_agent == dead_agent:
@@ -163,6 +165,9 @@ func _build_subtree() -> void:
 	town_map.name = "TownMap"
 	town_map.z_index = 0
 	add_child(town_map)
+
+	town_life = TownLife.new()
+	town_life.logged.connect(_on_life_logged)
 
 	sound_manager = SoundManager.new()
 	sound_manager.name = "SoundManager"
@@ -276,6 +281,7 @@ func _build_subtree() -> void:
 
 	god_powers = GodPowers.new()
 	god_powers.setup(town_map, spatial_grid, sound_manager, supply_manager, _spawn_survivor, _count_population)
+	town_map.door_repaired.connect(god_powers.push_off_door_tile)
 
 
 ## Resets all subsystems, regenerates the town, and spawns a fresh population from SimConfig.
@@ -320,6 +326,8 @@ func start_new_simulation() -> void:
 	camera.world_bounds = map_bounds
 
 	_spawn_initial_population(cfg)
+	town_life.setup(town_map, _rng)
+	_assign_homes()
 
 	var is_night: bool = DayNightCycle.is_night_hour(clock.current_hour)
 	debug_overlay.is_night = is_night
@@ -368,6 +376,8 @@ func step_frame(real_delta: float) -> void:
 		debug_overlay.is_night = is_night
 		day_night_cycle.update_for_time(clock.current_hour, clock.accum_hours)
 
+		var day_float: float = clock.get_day_float()
+		town_life.tick(agents, day_float, sim_hours_delta, _rng)
 		var ctx: Dictionary = {
 			"town": town_map,
 			"grid": spatial_grid,
@@ -378,6 +388,9 @@ func step_frame(real_delta: float) -> void:
 			"active_mutation": evolution_manager.pick_mutation_for_new_zombie(_rng),
 			"long_term_scale": evolution_manager.long_term_scale,
 			"supplies": supply_manager,
+			"life": town_life,
+			"day_float": day_float,
+			"hour": clock.current_hour,
 		}
 		_remove_dead(ai_scheduler.step_simulation(sim_seconds_delta, sim_hours_delta, ctx))
 
@@ -575,6 +588,18 @@ func _spawn_initial_population(cfg: SimConfigNode) -> void:
 		_next_agent_id += 1
 
 
+## Whoever starts indoors lives there; everyone else takes the nearest building with a free bed.
+func _assign_homes() -> void:
+	for agent: Agent in agents:
+		if agent.stats.role != AgentStats.Role.ZOMBIE and agent.current_building != null:
+			town_life.settle(agent, agent.current_building as BuildingZone)
+	for agent: Agent in agents:
+		if agent.stats.role != AgentStats.Role.ZOMBIE and agent.home == null:
+			var building: BuildingZone = town_life.nearest_with_space(agent.position)
+			if building != null:
+				town_life.settle(agent, building)
+
+
 ## A walkable spot on the street just outside a building's door.
 func _street_pos_outside(building: BuildingZone) -> Vector2:
 	var door_front: Vector2 = building.get_outside_door_world_pos(TownMap.TILE_SIZE)
@@ -643,6 +668,8 @@ func _connect_signals() -> void:
 		bus.day_passed.connect(_on_day_passed)
 	if not bus.building_breached.is_connected(_on_building_breached):
 		bus.building_breached.connect(_on_building_breached)
+	if not bus.agent_converted.is_connected(_on_agent_converted):
+		bus.agent_converted.connect(_on_agent_converted)
 	if not bus.evolution_triggered.is_connected(_on_evolution_triggered):
 		bus.evolution_triggered.connect(_on_evolution_triggered)
 	if not bus.simulation_reset_requested.is_connected(_on_simulation_reset_requested):
@@ -662,6 +689,8 @@ func _disconnect_signals() -> void:
 		bus.day_passed.disconnect(_on_day_passed)
 	if bus.building_breached.is_connected(_on_building_breached):
 		bus.building_breached.disconnect(_on_building_breached)
+	if bus.agent_converted.is_connected(_on_agent_converted):
+		bus.agent_converted.disconnect(_on_agent_converted)
 	if bus.evolution_triggered.is_connected(_on_evolution_triggered):
 		bus.evolution_triggered.disconnect(_on_evolution_triggered)
 	if bus.simulation_reset_requested.is_connected(_on_simulation_reset_requested):
@@ -706,6 +735,21 @@ func _on_building_breached(_building_id: int, building_name: String, cause: Stri
 
 func _on_evolution_triggered(tier: int, mutation_name: String, _description: String) -> void:
 	inspector_and_log.append_log("[%s] 殭屍進化階段 %d：%s" % [clock.get_formatted_time(), tier, mutation_name])
+
+
+## Keys repeat from day to day, so the day is added before lines are merged.
+func _on_life_logged(key: String, text: String) -> void:
+	var line: String = "[%s] %s" % [clock.get_formatted_time(), text]
+	if key.is_empty():
+		inspector_and_log.append_log(line)
+	else:
+		inspector_and_log.upsert_log("%s|%d" % [key, clock.current_day], line)
+
+
+## The one who turned no longer lives anywhere.
+func _on_agent_converted(agent: Node2D, _mutation: int) -> void:
+	if agent in agents:
+		town_life.forget(agent as Agent)
 
 
 func _on_simulation_reset_requested() -> void:

@@ -135,7 +135,7 @@ func cast(
 			place = victim.stats.display_name
 		Power.REPAIR_DOOR:
 			_town.repair_building_door(building)
-			_push_off_door_tile(building)
+			push_off_door_tile(building)
 		Power.BREAK_DOOR:
 			_town.damage_building_door(building, building.door_hp, &"god")
 			_sound.emit_noise(building.door_world_pos, &"breach", noise_mult)
@@ -198,7 +198,7 @@ func _send_survivors(pos: Vector2, cfg: SimConfigNode, rng: RandomNumberGenerato
 
 
 ## A repaired door is solid to zombies, so anyone who is or is about to become one must not stand in it.
-func _push_off_door_tile(building: BuildingZone) -> void:
+func push_off_door_tile(building: BuildingZone) -> void:
 	var outside: Vector2 = _town.nav_grid.tile_to_world(building.get_outside_door_tile())
 	for node: Node2D in _grid.query_radius(building.door_world_pos, float(TownMap.TILE_SIZE), -1):
 		var agent := node as Agent
