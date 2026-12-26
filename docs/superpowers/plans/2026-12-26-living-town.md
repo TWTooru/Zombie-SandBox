@@ -20,6 +20,7 @@
 - 亂數只能用 `ctx["rng"]`。同一種子、同樣操作，結果相同。
 - Web 單執行緒；不新增每幀的全體兩兩掃描。衡量只在起床、做完一件事、計畫行不通時進行。
 - 介面文字用繁體中文，每個字都要在 `assets/fonts/ui_tc.ttf` 內。
+- 做完後不停下來，在同一分支接著做 `2026-12-26-human-hearts.md`（3b）；整體審查在 3b 做完後一次進行。
 - 在分支 `feat/living-town` 上工作，不推送、不合併。不要把 `Godot.app/` 加進提交。提交訊息結尾加上 `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`。
 
 **指令**（以下簡稱 `TEST`、`FONT`，都在專案根目錄執行）：
@@ -152,7 +153,7 @@ runner.assert_eq(clock.check_end_condition(0, 0, 0, bus), &"town_dead", "an empt
   - `AgentStats.hunger: float`、`carried_food: float`；`get_move_speed()` 在人類 `hunger >= 5` 或 `hp < 60` 時 ×0.7（不重複相乘）
   - `Agent.home: BuildingZone`、`next_wake: float`、`worked_today: bool`；`apply_bite_or_damage(..., cause: StringName = &"killed")` 多一個選填參數
   - `Household`：`building`、`food: float`、`residents: Array[Agent]`、`incoming: Dictionary`（`agent_id → 份數`）、`repair_progress: float`、`days_of_food() -> float`（含在途；沒有住戶時為 `INF`）、`guest_space() -> int`（容量 − 住戶數 − 屋內非住戶）
-  - `TownCustoms.takeable(household: Household, agent: Agent) -> float`、`TownCustoms.accepts_newcomer(household: Household) -> bool`（皆 static）
+  - `TownCustoms.takeable(household: Household, agent: Agent) -> float`、`TownCustoms.accepts_newcomer(household: Household, agent: Agent) -> bool`（皆 static；3a 不看 `agent`，留給 3b 用）
   - `TownLife extends RefCounted`：`signal logged(key: String, text: String)`、`setup(town: TownMap, rng: RandomNumberGenerator) -> void`、`reset() -> void`、`household_of(building: BuildingZone) -> Household`、`settle(agent: Agent, building: BuildingZone) -> bool`、`leave_home(agent: Agent) -> void`、`forget(agent: Agent) -> void`、`nearest_with_space(pos: Vector2) -> BuildingZone`、`tick(agents: Array[Agent], day_float: float, hours: float, rng) -> void`、`total_food(agents) -> float`、`initial_food`／`farmed_food`／`eaten_food`／`lost_food: float`
   - `TownMap.farmland_rect: Rect2i`
 
