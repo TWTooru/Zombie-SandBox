@@ -129,6 +129,7 @@ static func _fetch(agent: Agent, life: TownLife, town: TownMap, day_float: float
 		if not _at_door(agent, town, target):
 			_walk_to(agent, town, _door_front(town, target), &"TRAVEL")
 			return
+		agent.travelled = true
 		var store: Household = life.household_of(target)
 		var allowed: float = TownCustoms.takeable(store, agent)
 		if allowed < 1.0:

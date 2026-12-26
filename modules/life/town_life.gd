@@ -16,8 +16,14 @@ var lost_food: float = 0.0
 var accident_chance: float = LifeRules.ACCIDENT_CHANCE
 var score_noise: float = LifeRules.SCORE_NOISE
 
+## True once the opening friendships have been made.
+var bonded: bool = false
+
 var _households: Dictionary = {}
 var _starved_today: Dictionary = {}
+var _roster: Array[Agent] = []
+var _morning_day: int = -1
+var _council_day: int = -1
 
 
 ## Stocks every building of a freshly generated town.
@@ -39,6 +45,10 @@ func setup(new_town: TownMap, rng: RandomNumberGenerator) -> void:
 func reset() -> void:
 	_households.clear()
 	_starved_today.clear()
+	_roster = []
+	_morning_day = -1
+	_council_day = -1
+	bonded = false
 	initial_food = 0.0
 	farmed_food = 0.0
 	eaten_food = 0.0
@@ -61,6 +71,9 @@ func settle(agent: Agent, building: BuildingZone) -> bool:
 	if household.residents.size() >= building.max_occupants:
 		return false
 	leave_home(agent)
+	if agent.last_home_id >= 0 and agent.last_home_id != building.building_id:
+		agent.stats.standing *= SocialRules.MOVED_STANDING
+		Leadership.clear_grievance(agent)
 	household.residents.append(agent)
 	agent.home = building
 	return true
@@ -71,6 +84,7 @@ func leave_home(agent: Agent) -> void:
 	if household == null:
 		return
 	_remove_resident(household, agent)
+	agent.last_home_id = agent.home.building_id
 	agent.home = null
 	if household.residents.is_empty():
 		logged.emit("moved|%d" % household.building.building_id, "%s的住戶全部搬走了" % household.building.building_name)
@@ -90,12 +104,16 @@ func forget(agent: Agent) -> void:
 	agent.home = null
 
 
-## Inside the home, or close enough to its door to eat from the pantry.
 func is_at_home(agent: Agent) -> bool:
-	if agent.home == null:
-		return false
-	return agent.home.world_rect.has_point(agent.position) \
-		or agent.position.distance_to(agent.home.door_world_pos) <= LifeRules.NEAR_PX
+	return Household.is_home(agent)
+
+
+## The living agent with this id, or null.
+func agent_by_id(id: int) -> Agent:
+	for agent: Agent in _roster:
+		if is_instance_valid(agent) and agent.stats.agent_id == id and _is_living(agent):
+			return agent
+	return null
 
 
 func nearest_with_space(pos: Vector2) -> BuildingZone:
@@ -122,6 +140,8 @@ func take_food(household: Household, agent: Agent, amount: float) -> float:
 
 
 func store_food(household: Household, agent: Agent) -> void:
+	if agent.home == household.building:
+		agent.stats.standing += SocialRules.STANDING_PER_RATION * agent.stats.carried_food
 	household.food += agent.stats.carried_food
 	agent.stats.carried_food = 0.0
 
@@ -149,9 +169,14 @@ func total_food(agents: Array[Agent]) -> float:
 
 
 ## Advances work in progress by `hours` and serves every wake-up that has come due by `day_float`.
+## Each day opens with filling empty posts and, once everyone is up, closes the morning's business.
 func tick(agents: Array[Agent], day_float: float, hours: float, rng: RandomNumberGenerator) -> void:
+	_roster = agents
 	var due: Array[Agent] = []
 	var start: float = day_float - hours / 24.0
+	var risen_day: int = int(floor(day_float - LifeRules.WAKE_TO / 24.0))
+	if _council_day < 0:
+		_council_day = int(floor(start - LifeRules.WAKE_TO / 24.0))
 	for agent: Agent in agents:
 		if not _is_living(agent):
 			continue
@@ -162,17 +187,76 @@ func tick(agents: Array[Agent], day_float: float, hours: float, rng: RandomNumbe
 			due.append(agent)
 
 	# One calendar day at a time, so a long step shares food the same way many short ones do.
-	while not due.is_empty():
+	while true:
 		due.sort_custom(_wakes_before)
-		var day: int = int(floor(due[0].next_wake))
-		var later: Array[Agent] = []
-		for agent: Agent in due:
-			if int(floor(agent.next_wake)) == day and _is_living(agent):
-				_wake(agent, agents, day, rng)
-				agent.next_wake += 1.0
-			if _is_living(agent) and agent.next_wake <= day_float:
-				later.append(agent)
-		due = later
+		var day: int = int(floor(due[0].next_wake)) if not due.is_empty() else -1
+		if day >= 0 and day <= _council_day + 1:
+			_open_morning(day, rng)
+			var later: Array[Agent] = []
+			for agent: Agent in due:
+				if int(floor(agent.next_wake)) == day and _is_living(agent):
+					_wake(agent, agents, day, rng)
+					agent.next_wake += 1.0
+				if _is_living(agent) and agent.next_wake <= day_float:
+					later.append(agent)
+			due = later
+		if _council_day < risen_day and (due.is_empty() or int(floor(due[0].next_wake)) > _council_day + 1):
+			_council_day += 1
+			_council(_council_day, rng)
+		elif due.is_empty() or int(floor(due[0].next_wake)) > _council_day + 1:
+			break
+
+
+## Empty posts are filled before anyone eats.
+func _open_morning(day: int, rng: RandomNumberGenerator) -> void:
+	if day <= _morning_day:
+		return
+	var opening: bool = _morning_day < 0
+	_morning_day = day
+	if not bonded:
+		bonded = true
+		_make_friends(rng)
+	for household: Household in _households.values():
+		household.served.clear()
+		var current: Agent = household.leader
+		if current != null and household.residents.size() >= 2:
+			continue
+		var chosen: Agent = Leadership.elect(household)
+		if chosen == current:
+			continue
+		household.leader = chosen
+		for resident: Agent in household.residents:
+			Leadership.clear_grievance(resident)
+		if chosen != null and not opening:
+			logged.emit("leader|%d" % household.building.building_id, "%s當上了%s的頭目" % [chosen.stats.display_name, household.building.building_name])
+
+
+## Once everyone has woken: who was given less than their housemates.
+func _council(_day: int, _rng: RandomNumberGenerator) -> void:
+	for household: Household in _households.values():
+		if household.leader == null:
+			continue
+		var most: float = 0.0
+		for share: float in household.served.values():
+			most = maxf(most, share)
+		for resident: Agent in household.residents:
+			if resident != household.leader and _is_living(resident) and household.served.has(resident.stats.agent_id) \
+					and household.served[resident.stats.agent_id] < most - EPSILON:
+				Leadership.add_grievance(resident, SocialRules.GRIEVANCE_UNFAIR, &"unfair")
+
+
+## Each resident picks up to three of the people they live with.
+func _make_friends(rng: RandomNumberGenerator) -> void:
+	for household: Household in _households.values():
+		for resident: Agent in household.residents:
+			var others: Array[Agent] = []
+			for other: Agent in household.residents:
+				if other != resident and other.close_ids.size() < SocialRules.CLOSE_MAX and not other.stats.agent_id in resident.close_ids:
+					others.append(other)
+			while resident.close_ids.size() < SocialRules.CLOSE_MAX and not others.is_empty():
+				var friend: Agent = others.pop_at(rng.randi_range(0, others.size() - 1))
+				resident.close_ids.append(friend.stats.agent_id)
+				friend.close_ids.append(resident.stats.agent_id)
 
 
 func wake_hour(agent: Agent) -> float:
@@ -191,22 +275,28 @@ func _wakes_before(a: Agent, b: Agent) -> bool:
 
 
 func _is_living(agent: Agent) -> bool:
-	return is_instance_valid(agent) and agent.stats.role != AgentStats.Role.ZOMBIE \
-		and not agent.stats.is_converting and agent.stats.hp > 0.0
+	return Household.is_living(agent)
 
 
 ## Yesterday's accident, then breakfast, then what a full or empty stomach does to the body.
 func _wake(agent: Agent, agents: Array[Agent], day: int, rng: RandomNumberGenerator) -> void:
 	if agent.worked_today and rng.randf() < accident_chance:
 		agent.stats.hp = maxf(1.0, agent.stats.hp - LifeRules.ACCIDENT_DAMAGE)
-	agent.worked_today = false
 
+	# Yesterday's work still counts while breakfast is being shared out.
 	var got: float = _eat(agent, day)
+	agent.worked_today = false
+	agent.travelled = false
+	if agent.farmed_today:
+		agent.stats.standing += SocialRules.STANDING_FARM_DAY
+		agent.farmed_today = false
 	var missed: float = 1.0 - got
 	if missed > EPSILON:
 		agent.stats.hunger += missed
 	else:
 		agent.stats.hunger = maxf(0.0, agent.stats.hunger - 1.0)
+
+	_resent(agent, missed)
 
 	if agent.stats.hunger >= LifeRules.STARVING:
 		var place: String = _place_of(agent)
@@ -221,9 +311,10 @@ func _wake(agent: Agent, agents: Array[Agent], day: int, rng: RandomNumberGenera
 func _eat(agent: Agent, day: int) -> float:
 	var got: float = 0.0
 	var household: Household = household_of(agent.home)
-	if household != null and is_at_home(agent) and household.food > 0.0:
+	if household != null and is_at_home(agent):
 		var before: float = household.food
 		got = minf(_ration(household, agent, day), household.food)
+		household.served[agent.stats.agent_id] = got
 		household.food -= got
 		_note_if_emptied(household, before)
 	agent.ate_day = day
@@ -234,13 +325,26 @@ func _eat(agent: Agent, day: int) -> float:
 	return got
 
 
-## A full ration while there is enough; otherwise an even share among those at home yet to eat.
+## A full ration while there is enough; otherwise as the leader sees fit.
 func _ration(household: Household, agent: Agent, day: int) -> float:
-	var waiting: int = 0
+	var uneaten: Array[Agent] = []
 	for resident: Agent in household.residents:
-		if _is_living(resident) and resident.ate_day != day and (resident == agent or is_at_home(resident)):
-			waiting += 1
-	return minf(1.0, household.food / float(maxi(waiting, 1)))
+		if _is_living(resident) and (resident == agent or (resident.ate_day != day and is_at_home(resident))):
+			uneaten.append(resident)
+	return Leadership.ration_for(household, agent, uneaten)
+
+
+## Hunger is held against whoever is in charge; a full belly is slowly forgiven.
+func _resent(agent: Agent, missed: float) -> void:
+	var household: Household = household_of(agent.home)
+	if household == null or household.leader == null or household.leader == agent:
+		return
+	if agent.stats.hunger >= LifeRules.WEAK:
+		Leadership.add_grievance(agent, SocialRules.GRIEVANCE_WEAK, &"hungry")
+	elif agent.stats.hunger >= LifeRules.HUNGRY:
+		Leadership.add_grievance(agent, SocialRules.GRIEVANCE_HUNGRY, &"hungry")
+	elif missed <= EPSILON:
+		Leadership.add_grievance(agent, SocialRules.GRIEVANCE_FED, &"")
 
 
 func _work(agent: Agent, hours: float) -> void:
@@ -258,11 +362,14 @@ func _work(agent: Agent, hours: float) -> void:
 		household.food += effort * LifeRules.FARM_FOOD_PER_HOUR
 		farmed_food += effort * LifeRules.FARM_FOOD_PER_HOUR
 		agent.worked_today = true
+		agent.farmed_today = true
 		return
 
 	if building.door_hp >= building.max_door_hp:
 		return
 	agent.worked_today = true
+	var mended: float = minf(effort * LifeRules.REPAIR_PER_HOUR, building.max_door_hp - (household.repair_progress if building.is_breached() else building.door_hp))
+	agent.stats.standing += SocialRules.STANDING_PER_REPAIR_HP * maxf(mended, 0.0)
 	if building.is_breached():
 		household.repair_progress += effort * LifeRules.REPAIR_PER_HOUR
 		if household.repair_progress >= building.max_door_hp - EPSILON:
@@ -290,6 +397,9 @@ func _place_of(agent: Agent) -> String:
 func _remove_resident(household: Household, agent: Agent) -> void:
 	household.residents.erase(agent)
 	household.incoming.erase(agent.stats.agent_id)
+	household.served.erase(agent.stats.agent_id)
+	if household.leader == agent:
+		household.leader = null
 
 
 func _note_if_emptied(household: Household, food_before: float) -> void:

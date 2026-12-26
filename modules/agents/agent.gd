@@ -17,6 +17,14 @@ var home: BuildingZone = null
 var next_wake: float = 0.0
 var ate_day: int = -1
 var worked_today: bool = false
+var farmed_today: bool = false
+var travelled: bool = false
+## Up to three people this one would stand by.
+var close_ids: Array[int] = []
+var last_home_id: int = -1
+var home_since_day: float = 0.0
+## Grievance reason -> how much of it that reason has caused.
+var grievances: Dictionary = {}
 ## The errand in hand (LifePlanner.Task, -1 for none) and where it leads.
 var task: int = -1
 var task_target: BuildingZone = null
@@ -54,6 +62,12 @@ func setup(id: int, initial_role: int, rng: RandomNumberGenerator) -> void:
 	next_wake = 0.0
 	ate_day = -1
 	worked_today = false
+	farmed_today = false
+	travelled = false
+	close_ids = []
+	last_home_id = -1
+	home_since_day = 0.0
+	grievances = {}
 	task = -1
 	task_target = null
 	known_empty = {}

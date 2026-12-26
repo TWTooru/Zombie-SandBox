@@ -42,6 +42,12 @@ var conversion_hours_left: float = 0.0
 var long_term_scale: float = 1.0
 var hunger: float = 0.0
 var carried_food: float = 0.0
+var conscience: float = 0.5
+## Respect earned in the home; the most respected resident is its leader.
+var standing: float = 0.0
+## Resentment of the current leader, and what caused most of it.
+var grievance: float = 0.0
+var grievance_reason: StringName = &""
 
 
 ## Initializes stats and clamped traits [0.2, 1.0] from an RNG for the given id and role.
@@ -68,6 +74,10 @@ func roll_from_rng(id: int, initial_role: int, rng: RandomNumberGenerator) -> vo
 	nerve = clampf(r.randf_range(0.2, 1.0), 0.2, 1.0)
 	skill = clampf(r.randf_range(0.2, 1.0), 0.2, 1.0)
 	trust = clampf(r.randf_range(0.2, 1.0), 0.2, 1.0)
+	conscience = r.randf_range(0.2, 1.0)
+	standing = SocialRules.STANDING_TRUST * trust + SocialRules.STANDING_NERVE * nerve + SocialRules.STANDING_SKILL * skill
+	grievance = 0.0
+	grievance_reason = &""
 
 	max_ammo = 24
 	if role == Role.ARMED:
